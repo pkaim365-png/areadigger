@@ -2,7 +2,7 @@
 
 Mod kliencki, ktory kopie prostopadloscian np. 25x25x5:
 1. Faza 1 - dwie dolne warstwy naraz: idziesz w prawo i kopiesz 2x2 przed soba (glowa obraca sie plynnie), potem 2 kratki do przodu i z powrotem (wezykiem).
-2. Faza 2 - pozostale warstwy: patrzy prosto w gore i kopie kolumne nad soba, wracajac wezykiem.
+2. Faza 2 - pozostale warstwy: glowa zablokowana prosto w gore, postac chodzi wezykiem po calym obszarze i kopie tylko bloki nad soba.
 
 ## Budowanie JAR-a
 ### Sposob A - lokalnie (Windows)
@@ -19,10 +19,11 @@ Mod kliencki, ktory kopie prostopadloscian np. 25x25x5:
 Minecraft 1.21.11 + Fabric Loader + Fabric API (1.21.11). JAR wrzuc do .minecraft/mods
 
 ## Uzycie
-Stan W LEWYM ROGU obszaru (na komorce startowej), twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec):
+Stan JEDEN BLOK PRZED lewym rogiem obszaru, twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec). Mod sam wykopie komorke w rogu, wejdzie do niej na shifcie, plynnie skreci glowe w prawo, wykopie pasek 1x2 wzdluz przedniej krawedzi i zacznie faza 1 od prawej strony w lewo:
   /dig start 25 25 5     dlugosc (przed siebie) x szerokosc (w prawo) x wysokosc (w gore, max 6)
   /dig start             to samo co 25 25 5
   /dig stop              stop
+  (po skonczeniu kopania postac sama wraca w miejsce, z ktorego zaczela)
   /dig status            postep
   /dig config            aktualne ustawienia
 
@@ -33,6 +34,8 @@ Ustawienia (zapisuja sie same w config/areadigger.json):
   /dig repaircmd /repair       komenda naprawy (nie czesciej niz co 10 s)
   /dig repairdelay 15          co ile minut wysylac komende naprawy
   /dig repairpct 20            prog wytrzymalosci w % (dla Auto Replace)
+  /dig loop true|false         petla (domyslnie WLACZONA): po skonczeniu wraca, czeka az obszar sie odnowi i kopie od nowa
+  /dig looppct 100             nowy cykl startuje gdy tyle % obszaru znow jest wypelnione (domyslnie 100)
   /dig replace true|false      Auto Replace (zamiana kilofa na lepszy z hotbara)
   /dig timer 1 5 /sell all     timer 1: komenda co 5 minut
   /dig timer 1 off             wylacz timer (sa 3 timery)

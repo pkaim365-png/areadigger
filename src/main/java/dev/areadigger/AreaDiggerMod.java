@@ -53,6 +53,7 @@ public class AreaDiggerMod implements ClientModInitializer {
                 say(ctx, "Auto Repair: " + onOff(cfg.autoRepair) + " komenda: " + cfg.repairCommand
                     + " co " + cfg.repairMinutes + " min");
                 say(ctx, "Auto Replace: " + onOff(cfg.autoReplace));
+                say(ctx, "Petla: " + onOff(cfg.loop) + " (nowy cykl gdy >= " + cfg.loopPercent + "% obszaru wrocilo)");
                 for (int i = 0; i < 3; i++) {
                     String c = cfg.timerCommands[i];
                     say(ctx, "Timer " + (i + 1) + ": "
@@ -60,6 +61,16 @@ public class AreaDiggerMod implements ClientModInitializer {
                 }
                 return 1;
             }));
+
+            root.then(toggle("loop", v -> cfg.loop = v, "Petla (czekaj na odnowienie i kop od nowa)"));
+
+            root.then(ClientCommandManager.literal("looppct")
+                .then(ClientCommandManager.argument("value", IntegerArgumentType.integer(1, 100)).executes(ctx -> {
+                    cfg.loopPercent = IntegerArgumentType.getInteger(ctx, "value");
+                    cfg.save();
+                    say(ctx, "Nowy cykl startuje gdy >= " + cfg.loopPercent + "% obszaru jest znow wypelnione");
+                    return 1;
+                })));
 
             root.then(toggle("eat", v -> cfg.autoEat = v, "Auto Eat"));
             root.then(toggle("repair", v -> cfg.autoRepair = v, "Auto Repair"));
@@ -128,7 +139,7 @@ public class AreaDiggerMod implements ClientModInitializer {
         if (mc.player == null) return 0;
         digger.begin(mc.player, l, w, h);
         say(ctx, "Start kopania " + l + "x" + w + "x" + h
-            + " (stoisz w lewym rogu; faza 1: 2 dolne warstwy, faza 2: reszta patrzac w gore). Zatrzymanie: /dig stop");
+            + " (stoisz przed lewym rogiem; wejscie + pasek 1x2, faza 1: 2 dolne warstwy, faza 2: reszta patrzac w gore). Zatrzymanie: /dig stop");
         return 1;
     }
 

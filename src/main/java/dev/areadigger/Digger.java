@@ -21,13 +21,16 @@ import java.util.List;
 /**
  * Kopie prostopadloscian: dlugosc (przed siebie) x szerokosc (w prawo) x wysokosc (w gore).
  *
- * Ustawienie: stan W LEWYM ROGU obszaru (komorka startowa nalezy do obszaru), twarza w kierunku kopania.
+ * Ustawienie: stan JEDEN BLOK PRZED lewym rogiem obszaru, twarza w kierunku kopania.
  *
- * Faza 1 (2 dolne warstwy): gracz idzie w prawo wzdluz rzedu i kopie blok 2x2 (2 w glab, 2 w gore) przed soba,
+ * Faza 0 (wejscie): wykopuje komorke w rogu, wchodzi do niej na shifcie, plynnie obraca glowe w prawo
+ *   i kopie pasek 1x2 wzdluz przedniej krawedzi na cala szerokosc; potem wraca glowa do przodu.
+ *
+ * Faza 1 (2 dolne warstwy): gracz idzie bokiem (pierwszy rzad w lewo) wzdluz rzedu i kopie blok 2x2 (2 w glab, 2 w gore) przed soba,
  *   z plynnym obracaniem glowy w strone kopanego bloku. Po dojsciu do konca rzedu robi 2 kroki do przodu
  *   i wraca w druga strone.
- * Faza 2 (gorne warstwy): gracz patrzy w gore i biegnie po wykopanej podlodze od punktu do punktu;
- *   z kazdego punktu kopie kolumny w promieniu 1 komorki (3x3) i od razu rusza dalej.
+ * Faza 2 (gorne warstwy): glowa zablokowana prosto w gore, gracz chodzi wezykiem po wykopanej podlodze
+ *   (bez zatrzymywania) i kopie tylko bloki bezposrednio nad soba.
  * Faza 3: kontrola - jesli gdziekolwiek w obszarze zostal blok (np. spadl zwir), idzie i go kopie.
  */
 public class Digger {
@@ -43,6 +46,13 @@ public class Digger {
     private int row, colPtr, wpIdx;
     private int[][] wps;
     private int pass;
+    private int preState;
+    private double homeX, homeZ;
+    private float homeYaw, homePitch;
+    private int homeState;
+    private int cycle = 1;
+    private boolean yawLocked;
+    private float lookYaw;
     private BlockPos curTarget;
     private int tickCounter, walkTicks, stuckTicks, progressTicks, lastKey;
 
@@ -63,22 +73,32 @@ public class Digger {
     public String status() {
         if (!active) return "Nieaktywny.";
         return "Aktywny: " + length + "x" + width + "x" + height + ", faza " + phase
-            + (phase == 1 ? ", rzad " + (row + 1) + "/" + rows()
-            : phase == 2 && wps != null ? ", punkt " + wpIdx + "/" + wps.length : "");
+            + (phase == 0 ? ", wejscie, krok " + (preState + 1) + "/5" : phase == 1 ? ", rzad " + (row + 1) + "/" + rows()
+            : phase == 2 && wps != null ? ", punkt " + wpIdx + "/" + wps.length
+            : phase == 4 ? ", powrot na miejsce startu"
+            : phase == 5 ? ", czekam na odnowienie (cykl " + cycle + ")" : "");
     }
 
     public void begin(LocalPlayer p, int l, int w, int h) {
-        start = p.blockPosition();
         // yaw: 0 = poludnie, 90 = zachod, 180 = polnoc, 270 = wschod
         Direction[] hor = {Direction.SOUTH, Direction.WEST, Direction.NORTH, Direction.EAST};
         int q = Mth.floor(p.getYRot() / 90.0 + 0.5) & 3;
         fwd = hor[q];
         right = hor[(q + 1) & 3];
         fwdYaw = q * 90f;
+        homeX = p.getX();
+        homeZ = p.getZ();
+        homeYaw = p.getYRot();
+        homePitch = p.getXRot();
+        homeState = 0;
+        cycle = 1;
+        // stoisz JEDEN BLOK PRZED lewym rogiem; komorka startowa obszaru = ta przed Toba
+        start = p.blockPosition().relative(fwd, 1);
         length = l;
         width = w;
         height = h;
-        phase = 1;
+        phase = 0;
+        preState = 0;
         row = 0;
         colPtr = 0;
         wpIdx = 0;
@@ -115,6 +135,7 @@ public class Digger {
     }
 
     private void releaseMove(Minecraft mc) {
+        mc.options.keyShift.setDown(false);
         mc.options.keyUp.setDown(false);
         mc.options.keyDown.setDown(false);
         mc.options.keyLeft.setDown(false);
@@ -141,9 +162,13 @@ public class Digger {
         handleRepair(p);
 
         tickCounter++;
-        if (phase == 1) phase1(mc, p);
+        yawLocked = phase <= 1;
+        if (phase == 0) phase0(mc, p);
+        else if (phase == 1) phase1(mc, p);
         else if (phase == 2) phase2(mc, p);
-        else phase3(mc, p);
+        else if (phase == 3) phase3(mc, p);
+        else if (phase == 4) phase4(mc, p);
+        else phase5(mc, p);
     }
 
     // ------------------------------------------------------------ wspolrzedne
@@ -176,6 +201,123 @@ public class Digger {
             progressTicks = 0;
         } else if (++progressTicks > 1800) {
             stop(mc, "Brak postepu przez 90 s - stop.");
+        }
+    }
+
+    // ------------------------------------------------------------------ faza 0 (wejscie)
+
+    private float rightYaw() {
+        return Mth.wrapDegrees(fwdYaw + 90f);
+    }
+
+    /**
+     * Wejscie: 0) kopie komorke w rogu (2 wysokosci), 1) wchodzi do niej na shifcie,
+     * 2) plynnie obraca glowe o 90 stopni w prawo, 3) kopie pasek 1x2 wzdluz przedniej krawedzi
+     * na cala szerokosc, 4) obraca glowe z powrotem do przodu i zaczyna faze 1 (od prawej, w lewo).
+     */
+    private void phase0(Minecraft mc, LocalPlayer p) {
+        Level level = mc.level;
+        int lowLayers = Math.min(2, height);
+        if (tickCounter % 20 == 0) {
+            p.displayClientMessage(Component.literal("Wejscie: krok " + (preState + 1) + "/5"), true);
+        }
+        switch (preState) {
+            case 0: {
+                lookYaw = fwdYaw;
+                List<BlockPos> cands = new ArrayList<>();
+                for (int y = 0; y < lowLayers; y++) cands.add(start.above(y));
+                if (allAir(level, cands)) {
+                    preState = 1;
+                    curTarget = null;
+                    return;
+                }
+                BlockPos fl = start.below();
+                if (level.getBlockState(fl).isAir() || !level.getFluidState(fl).isEmpty()) {
+                    stop(mc, "Brak stalej podlogi pod komorka startowa - stop.");
+                    return;
+                }
+                checkProgress(mc, 500000);
+                BlockPos target = pick(mc, p, cands);
+                if (target != null) mine(mc, p, target, false);
+                else smoothLook(p, fwdYaw, 10f);
+                return;
+            }
+            case 1: {
+                lookYaw = fwdYaw;
+                Vec3 c = Vec3.atBottomCenterOf(start);
+                double dx = c.x - p.getX();
+                double dz = c.z - p.getZ();
+                if (Math.sqrt(dx * dx + dz * dz) < 0.12) {
+                    preState = 2;
+                    return;
+                }
+                checkProgress(mc, 501000);
+                smoothLook(p, fwdYaw, 10f);
+                mc.options.keyShift.setDown(true); // wchodzimy na shifcie
+                moveToward(mc, p, dx, dz, false);
+                return;
+            }
+            case 2: {
+                lookYaw = rightYaw();
+                checkProgress(mc, 502000);
+                smoothLook(p, lookYaw, 12f);
+                if (Math.abs(Mth.wrapDegrees(lookYaw - p.getYRot())) < 3f) preState = 3;
+                return;
+            }
+            case 3: {
+                lookYaw = rightYaw();
+                int bt = -1;
+                for (int b = 0; b < width && bt < 0; b++) {
+                    for (int y = 0; y < lowLayers; y++) {
+                        if (!level.getBlockState(areaCell(0, b).above(y)).isAir()) {
+                            bt = b;
+                            break;
+                        }
+                    }
+                }
+                double t = tCoord(p);
+                if (bt < 0) {
+                    if (t < width - 1 - 0.15) { // pasek wykopany - dojdz do prawego konca
+                        smoothLook(p, lookYaw, 10f);
+                        moveToward(mc, p, right.getStepX(), right.getStepZ(), false);
+                        checkProgress(mc, 503999);
+                        return;
+                    }
+                    preState = 4;
+                    curTarget = null;
+                    return;
+                }
+                checkProgress(mc, 503000 + bt);
+                BlockPos fl = areaCell(0, bt).below();
+                if (level.getBlockState(fl).isAir() || !level.getFluidState(fl).isEmpty()) {
+                    stop(mc, "Brak stalej podlogi pod " + areaCell(0, bt).toShortString() + " - stop.");
+                    return;
+                }
+                List<BlockPos> cands = new ArrayList<>();
+                for (int b = bt; b < Math.min(width, bt + 3); b++) {
+                    for (int y = 0; y < lowLayers; y++) cands.add(areaCell(0, b).above(y));
+                }
+                BlockPos target = pick(mc, p, cands);
+                double goal = Math.max(0, bt - 1); // stoimy w komorce przed pierwszym niewykopanym blokiem
+                if (t < goal - 0.05) moveToward(mc, p, right.getStepX(), right.getStepZ(), false);
+                if (target != null) mine(mc, p, target, false);
+                else smoothLook(p, lookYaw, 10f);
+                return;
+            }
+            default: {
+                lookYaw = fwdYaw;
+                smoothLook(p, fwdYaw, 10f);
+                if (Math.abs(Mth.wrapDegrees(fwdYaw - p.getYRot())) < 3f) {
+                    phase = 1;
+                    row = 0;
+                    colPtr = 0;
+                    curTarget = null;
+                    tickCounter = 0;
+                    stuckTicks = 0;
+                    progressTicks = 0;
+                    lastKey = -1;
+                }
+            }
         }
     }
 
@@ -213,7 +355,8 @@ public class Digger {
             beginPhase2(mc, p);
             return;
         }
-        boolean rightward = row % 2 == 0;
+        lookYaw = fwdYaw;
+        boolean rightward = row % 2 == 1; // po pasku startowym zaczynamy od prawej, idac w lewo
 
         while (colPtr < width && allAir(level, columnBlocks(row, colIndex(colPtr, rightward), lowLayers))) {
             colPtr++;
@@ -266,7 +409,7 @@ public class Digger {
             stuckTicks = 0;
             mine(mc, p, target, false);
         } else {
-            smoothLook(p, fwdYaw, 10f); // brak celu - patrz spokojnie przed siebie
+            smoothLook(p, fwdYaw, 10f); // brak celu - patrz przed siebie
             if (!moving && ++stuckTicks > 60) {
                 stop(mc, "Nie moge dosiegnac blokow w kolumnie " + bcol + " - stop.");
             }
@@ -275,30 +418,25 @@ public class Digger {
 
     // ------------------------------------------------------------------ faza 2
 
-    private int wpCoord(int i, int size) {
-        return Math.min(1 + 3 * i, Math.max(0, size - 2));
-    }
-
     private void beginPhase2(Minecraft mc, LocalPlayer p) {
         curTarget = null;
         if (height <= 2) {
             phase = 3;
             return;
         }
-        int na = (length + 2) / 3;
-        int nb = (width + 2) / 3;
-        wps = new int[na * nb][2];
+        // trasa: wezyk po wszystkich rzedach (od dalekiego konca), kazdy rzad = 2 punkty (poczatek, koniec)
+        wps = new int[length * 2][2];
         boolean highB = tCoord(p) > (width - 1) / 2.0;
         int n = 0;
-        for (int k = 0; k < na; k++) {
-            int i = na - 1 - k; // zaczynamy od dalekiego konca (tam jestesmy po fazie 1)
-            boolean dirHigh = (k % 2 == 0) == highB;
-            for (int m = 0; m < nb; m++) {
-                int j = dirHigh ? nb - 1 - m : m;
-                wps[n][0] = wpCoord(i, length);
-                wps[n][1] = wpCoord(j, width);
-                n++;
-            }
+        for (int k = 0; k < length; k++) {
+            int a = length - 1 - k;
+            int startB = ((k % 2 == 0) == highB) ? width - 1 : 0;
+            wps[n][0] = a;
+            wps[n][1] = startB;
+            n++;
+            wps[n][0] = a;
+            wps[n][1] = width - 1 - startB;
+            n++;
         }
         wpIdx = 0;
         pass = 0;
@@ -308,59 +446,50 @@ public class Digger {
         lastKey = -1;
     }
 
-    /** Gorne warstwy (3x3 komorki wokol punktu trasy). */
-    private List<BlockPos> wpCands(int idx) {
+    /** Czy w rzedzie a zostaly jakies bloki w gornych warstwach. */
+    private boolean rowHasBlocks(Level level, int a) {
         int lowLayers = Math.min(2, height);
-        int wa = wps[idx][0];
-        int wb = wps[idx][1];
-        List<BlockPos> cands = new ArrayList<>();
-        for (int a = Math.max(0, wa - 1); a <= Math.min(length - 1, wa + 1); a++) {
-            for (int b = Math.max(0, wb - 1); b <= Math.min(width - 1, wb + 1); b++) {
-                BlockPos c = areaCell(a, b);
-                for (int y = lowLayers; y < height; y++) cands.add(c.above(y));
-            }
-        }
-        return cands;
-    }
-
-    /** Gorne warstwy w poblizu gracza (5x5 komorek) - tu kopiemy w biegu. */
-    private List<BlockPos> nearCands(LocalPlayer p) {
-        int lowLayers = Math.min(2, height);
-        int pa = (int) Math.floor(sCoord(p) + 0.5);
-        int pb = (int) Math.floor(tCoord(p) + 0.5);
-        List<BlockPos> cands = new ArrayList<>();
-        for (int a = Math.max(0, pa - 2); a <= Math.min(length - 1, pa + 2); a++) {
-            for (int b = Math.max(0, pb - 2); b <= Math.min(width - 1, pb + 2); b++) {
-                BlockPos c = areaCell(a, b);
-                for (int y = lowLayers; y < height; y++) cands.add(c.above(y));
-            }
-        }
-        return cands;
-    }
-
-    private boolean upperLeft(Level level) {
-        int lowLayers = Math.min(2, height);
-        for (int y = lowLayers; y < height; y++) {
-            for (int a = 0; a < length; a++) {
-                for (int b = 0; b < width; b++) {
-                    if (!level.getBlockState(areaCell(a, b).above(y)).isAir()) return true;
-                }
+        for (int b = 0; b < width; b++) {
+            for (int y = lowLayers; y < height; y++) {
+                if (!level.getBlockState(areaCell(a, b).above(y)).isAir()) return true;
             }
         }
         return false;
     }
 
+    private boolean upperLeft(Level level) {
+        for (int a = 0; a < length; a++) {
+            if (rowHasBlocks(level, a)) return true;
+        }
+        return false;
+    }
+
+    /** Gorne bloki w kolumnie dokladnie nad graczem (tylko to kopiemy w fazie 2). */
+    private List<BlockPos> columnAbove(LocalPlayer p) {
+        int lowLayers = Math.min(2, height);
+        List<BlockPos> cands = new ArrayList<>();
+        int dxs = p.getBlockX() - start.getX();
+        int dzs = p.getBlockZ() - start.getZ();
+        int a = dxs * fwd.getStepX() + dzs * fwd.getStepZ();
+        int b = dxs * right.getStepX() + dzs * right.getStepZ();
+        if (a < 0 || a >= length || b < 0 || b >= width) return cands;
+        BlockPos c = areaCell(a, b);
+        for (int y = lowLayers; y < height; y++) cands.add(c.above(y));
+        return cands;
+    }
+
     /**
-     * Faza 2: ciagly bieg po trasie (waz). Postac nigdy sie nie zatrzymuje na punktach - przebiega przez nie
-     * i kopie w locie wszystko nad soba w promieniu 2 komorek. Jesli po calej trasie cos zostalo,
-     * biegnie trase jeszcze raz w druga strone (max 4 dodatkowe przejscia), a reszte zbierze faza 3.
+     * Faza 2: glowa zablokowana prosto w gore (bez obracania), postac chodzi wezykiem po calym obszarze
+     * (przod/tyl/lewo/prawo, bez zatrzymywania) i kopie tylko bloki bezposrednio nad soba.
+     * Jesli po calej trasie cos zostalo, idzie trase jeszcze raz w druga strone (max 8 dodatkowych
+     * przejsc), a reszte zbierze faza 3.
      */
     private void phase2(Minecraft mc, LocalPlayer p) {
         Level level = mc.level;
         double dx, dz;
         while (true) {
             if (wpIdx >= wps.length) {
-                if (pass < 4 && upperLeft(level)) {
+                if (pass < 8 && upperLeft(level)) {
                     for (int i = 0, k = wps.length - 1; i < k; i++, k--) {
                         int[] tmp = wps[i];
                         wps[i] = wps[k];
@@ -376,7 +505,7 @@ public class Digger {
                 curTarget = null;
                 return;
             }
-            if (allAir(level, wpCands(wpIdx))) {
+            if (!rowHasBlocks(level, wps[wpIdx][0])) { // pusty rzad - pomijamy
                 wpIdx++;
                 walkTicks = 0;
                 continue;
@@ -384,7 +513,7 @@ public class Digger {
             Vec3 c = Vec3.atBottomCenterOf(areaCell(wps[wpIdx][0], wps[wpIdx][1]));
             dx = c.x - p.getX();
             dz = c.z - p.getZ();
-            if (Math.sqrt(dx * dx + dz * dz) < 0.7) { // doszlismy - lecimy dalej, bez zatrzymywania
+            if (Math.sqrt(dx * dx + dz * dz) < 0.4) { // doszlismy - idziemy dalej
                 wpIdx++;
                 walkTicks = 0;
                 continue;
@@ -397,16 +526,15 @@ public class Digger {
                 + (pass > 0 ? "  (przejscie " + (pass + 1) + ")" : "")), true);
         }
 
-        // biegniemy: glowa plynnie w gore, cialo w strone punktu
-        float heading = (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
-        smoothLook(p, heading, -90f);
+        // glowa: prosto w gore, kierunek zablokowany; ruch klawiszami wzgledem tego kierunku
+        smoothLook(p, fwdYaw, -90f);
         moveToward(mc, p, dx, dz, p.getFoodData().getFoodLevel() > 6);
-        if (++walkTicks > 400) {
+        if (++walkTicks > 600) {
             stop(mc, "Utknal w drodze do punktu " + wpIdx + " - stop.");
             return;
         }
 
-        BlockPos target = pick(mc, p, nearCands(p));
+        BlockPos target = pick(mc, p, columnAbove(p));
         if (target != null) mine(mc, p, target, true);
     }
 
@@ -427,7 +555,12 @@ public class Digger {
     private void phase3(Minecraft mc, LocalPlayer p) {
         BlockPos left = findLeftover(mc.level);
         if (left == null) {
-            stop(mc, "Gotowe! Zadnego bloku nie zostalo w obszarze.");
+            phase = 4; // wszystko wykopane - wracamy na miejsce startu
+            homeState = 0;
+            walkTicks = 0;
+            curTarget = null;
+            progressTicks = 0;
+            lastKey = -1;
             return;
         }
         if (tickCounter % 20 == 0) {
@@ -449,6 +582,108 @@ public class Digger {
                 stop(mc, "Nie moge dojsc do bloku " + left.toShortString() + " - stop.");
             }
         }
+    }
+
+    // ------------------------------------------------------------------ faza 4 (powrot)
+
+    /**
+     * Powrot: najpierw do komorki w rogu (po wykopanym obszarze), potem dokladnie w miejsce,
+     * z ktorego zaczeto (ostatnie centymetry na shifcie), na koncu plynnie przywraca spojrzenie.
+     */
+    private void phase4(Minecraft mc, LocalPlayer p) {
+        if (tickCounter % 20 == 0) {
+            p.displayClientMessage(Component.literal("Powrot na miejsce startu..."), true);
+        }
+        checkProgress(mc, 700000 + homeState);
+        if (homeState < 2) {
+            double tx;
+            double tz;
+            double thr;
+            if (homeState == 0) {
+                Vec3 c = Vec3.atBottomCenterOf(start);
+                tx = c.x;
+                tz = c.z;
+                thr = 0.25;
+            } else {
+                tx = homeX;
+                tz = homeZ;
+                thr = 0.06;
+            }
+            double dx = tx - p.getX();
+            double dz = tz - p.getZ();
+            double dist = Math.sqrt(dx * dx + dz * dz);
+            if (dist < thr) {
+                homeState++;
+                walkTicks = 0;
+                return;
+            }
+            if (!(homeState == 1 && dist < 0.6)) { // przy samym celu nie kreci juz glowa
+                float heading = (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
+                smoothLook(p, heading, 10f);
+            }
+            if (homeState == 1 && dist < 0.6) mc.options.keyShift.setDown(true);
+            moveToward(mc, p, dx, dz, homeState == 0 && dist > 3.0 && p.getFoodData().getFoodLevel() > 6);
+            if (++walkTicks > 1200) stop(mc, "Nie moge wrocic na miejsce startu - stop.");
+            return;
+        }
+        smoothLook(p, homeYaw, homePitch);
+        if (Math.abs(Mth.wrapDegrees(homeYaw - p.getYRot())) < 1.5f
+            && Math.abs(homePitch - p.getXRot()) < 1.5f) {
+            if (cfg.loop) {
+                phase = 5;
+                tickCounter = 0;
+                p.displayClientMessage(Component.literal("[AreaDigger] Wrocilem (cykl " + cycle
+                    + " gotowy). Czekam na odnowienie obszaru."), false);
+            } else {
+                stop(mc, "Gotowe! Wrocilem na miejsce startu.");
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ faza 5 (czekanie na odnowienie)
+
+    private boolean regrown(Level level) {
+        long total = (long) length * width * height;
+        long need = Math.max(1, total * cfg.loopPercent / 100);
+        long cnt = 0;
+        for (int y = 0; y < height; y++) {
+            for (int a = 0; a < length; a++) {
+                for (int b = 0; b < width; b++) {
+                    if (!level.getBlockState(areaCell(a, b).above(y)).isAir() && ++cnt >= need) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Zaczyna kolejny cykl: ta sama pozycja startowa, ten sam obszar, od fazy 0. */
+    private void restart() {
+        cycle++;
+        phase = 0;
+        preState = 0;
+        row = 0;
+        colPtr = 0;
+        wpIdx = 0;
+        pass = 0;
+        wps = null;
+        curTarget = null;
+        tickCounter = 0;
+        walkTicks = 0;
+        stuckTicks = 0;
+        progressTicks = 0;
+        lastKey = -1;
+        homeState = 0;
+    }
+
+    /** Stoi na miejscu startu i co sekunde sprawdza, czy obszar sie odnowil (timery i jedzenie dzialaja dalej). */
+    private void phase5(Minecraft mc, LocalPlayer p) {
+        if (tickCounter % 20 != 0) return;
+        if (regrown(mc.level)) {
+            p.displayClientMessage(Component.literal("[AreaDigger] Obszar sie odnowil - start cyklu " + (cycle + 1) + "."), false);
+            restart();
+            return;
+        }
+        p.displayClientMessage(Component.literal("Czekam na odnowienie obszaru... (cykl " + cycle + " gotowy)"), true);
     }
 
     // ------------------------------------------------------------------ kopanie
@@ -534,12 +769,21 @@ public class Digger {
         if (lookUp) {
             if (p.getXRot() > -75f) return; // jeszcze nie patrzymy w gore (glowa obracana w phase2)
         } else {
-            float wantYaw = hdist < 0.35 ? p.getYRot() : (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
             float wantPitch = (float) -(Mth.atan2(dy, hdist) * 180.0 / Math.PI);
-            smoothLook(p, wantYaw, wantPitch);
-            if (Math.abs(Mth.wrapDegrees(wantYaw - p.getYRot())) > 12f
-                || Math.abs(wantPitch - p.getXRot()) > 12f) {
-                return; // glowa jeszcze sie obraca
+            if (yawLocked) {
+                // fazy 0 i 1: kierunek patrzenia zablokowany (lookYaw), rusza sie tylko pitch
+                smoothLook(p, lookYaw, wantPitch);
+                if (Math.abs(Mth.wrapDegrees(lookYaw - p.getYRot())) > 5f
+                    || Math.abs(wantPitch - p.getXRot()) > 12f) {
+                    return;
+                }
+            } else {
+                float wantYaw = hdist < 0.35 ? p.getYRot() : (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
+                smoothLook(p, wantYaw, wantPitch);
+                if (Math.abs(Mth.wrapDegrees(wantYaw - p.getYRot())) > 12f
+                    || Math.abs(wantPitch - p.getXRot()) > 12f) {
+                    return; // glowa jeszcze sie obraca
+                }
             }
         }
 
