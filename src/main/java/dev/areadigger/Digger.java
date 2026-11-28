@@ -11,8 +11,11 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -54,6 +57,7 @@ public class Digger {
     private boolean yawLocked;
     private float lookYaw;
     private BlockPos curTarget;
+    private float sentYaw, sentPitch; // rotacja z poczatku ticka = ta, ktora serwer juz zna
     private int tickCounter, walkTicks, stuckTicks, progressTicks, lastKey;
 
     private long lastRepair;
@@ -150,6 +154,8 @@ public class Digger {
             active = false;
             return;
         }
+        sentYaw = p.getYRot();
+        sentPitch = p.getXRot();
         releaseMove(mc);
         if (mc.screen != null) return; // otwarte okno = pauza
         if (!p.isAlive() || p.getHealth() < 6f) {
@@ -715,10 +721,41 @@ public class Digger {
 
     // ---------------------------------------------------- ruch glowy i nog
 
-    /** Plynny obrot glowy w strone zadanego yaw/pitch (z lekka zmienna predkoscia). */
+    // stan "ludzkiego" obrotu: przy duzych obrotach glowa lekko zbacza w gore/dol i wraca
+    private float turnTarget, turnTotal, turnAmp, turnAmp2;
+
+    /**
+     * Plynny obrot glowy w strone zadanego yaw/pitch (z lekka zmienna predkoscia).
+     * Przy duzych obrotach (>= 25 stopni) pitch dostaje dodatkowe, losowe wychylenie w gore/dol
+     * (kilka stopni), ktore rosnie w trakcie obrotu i wygasa do zera tuz przed jego koncem -
+     * dzieki temu na koncu obrotu pitch jest dokladnie taki, jak bez wychylenia. Tempo obrotu
+     * sie nie zmienia (wychylenie dotyczy tylko pitch), wiec kopanie nie zwalnia.
+     */
     private void smoothLook(LocalPlayer p, float targetYaw, float targetPitch) {
         float dy = Mth.wrapDegrees(targetYaw - p.getYRot());
-        float dp = targetPitch - p.getXRot();
+        float ady = Math.abs(dy);
+        float adj = 0f;
+        if (ady < 1.5f) {
+            turnTotal = 0f; // obrot skonczony
+        } else {
+            if (turnTotal == 0f || Math.abs(Mth.wrapDegrees(targetYaw - turnTarget)) > 3f) {
+                turnTarget = targetYaw; // nowy obrot
+                turnTotal = ady;
+                if (ady >= 25f) {
+                    turnAmp = (2f + rnd.nextFloat() * 3.5f) * (rnd.nextBoolean() ? 1f : -1f);
+                    turnAmp2 = (rnd.nextFloat() - 0.5f) * 2f;
+                } else {
+                    turnAmp = 0f;
+                    turnAmp2 = 0f;
+                }
+            }
+            if (turnTotal >= 25f) {
+                float prog = Mth.clamp(1f - ady / turnTotal, 0f, 1f);
+                adj = turnAmp * (float) Math.sin(Math.PI * prog)
+                    + turnAmp2 * (float) Math.sin(2.0 * Math.PI * prog);
+            }
+        }
+        float dp = targetPitch + adj - p.getXRot();
         p.setYRot(p.getYRot() + ease(dy));
         p.setXRot(Mth.clamp(p.getXRot() + ease(dp), -90f, 90f));
     }
@@ -787,19 +824,45 @@ public class Digger {
             }
         }
 
-        // strona bloku zwrocona do gracza
-        Direction side = Direction.UP;
-        double bestDot = -1e9;
-        for (Direction d : Direction.values()) {
-            double dot = d.getStepX() * -dx + d.getStepY() * -dy + d.getStepZ() * -dz;
-            if (dot > bestDot) {
-                bestDot = dot;
-                side = d;
+        // Kopiemy WYLACZNIE blok, na ktory faktycznie wskazuje celownik (promien z oczu gracza wzdluz
+        // aktualnego kierunku patrzenia) - nie ten, ktory "chcielibysmy" kopac.
+        // Promien liczymy z rotacji, ktora serwer/antycheat faktycznie widzi (sprzed obrotu w tym ticku),
+        // zeby blok pod celownikiem u nas = blok pod celownikiem u niego.
+        float pr = sentPitch * ((float) Math.PI / 180F);
+        float yr = -sentYaw * ((float) Math.PI / 180F);
+        Vec3 look = new Vec3(Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr));
+        Vec3 reachEnd = eye.add(look.x * 4.5, look.y * 4.5, look.z * 4.5);
+        BlockHitResult hit = level.clip(new ClipContext(eye, reachEnd,
+            ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        if (hit == null || hit.getType() != HitResult.Type.BLOCK) return; // celownik nie trafia w zaden blok
+        BlockPos hp = hit.getBlockPos();
+        if (!inArea(hp)) return; // celownik na bloku spoza kopanego obszaru - nie ruszamy
+        if (!hp.equals(pos)) {
+            BlockState hst = level.getBlockState(hp);
+            if (hst.isAir()) return;
+            if (hst.getDestroySpeed(level, hp) < 0f) {
+                stop(mc, "Niezniszczalny blok przy " + hp.toShortString() + " - stop.");
+                return;
             }
+            if (!safe(level, hp)) {
+                stop(mc, "Woda lub lawa przy " + hp.toShortString() + " - stop.");
+                return;
+            }
+            if (!selectTool(mc, p, hst)) return;
         }
 
-        mc.gameMode.continueDestroyBlock(pos, side);
+        mc.gameMode.continueDestroyBlock(hp, hit.getDirection());
         p.swing(InteractionHand.MAIN_HAND);
+    }
+
+    /** Czy blok nalezy do kopanego prostopadloscianu. */
+    private boolean inArea(BlockPos b) {
+        int dx = b.getX() - start.getX();
+        int dz = b.getZ() - start.getZ();
+        int a = dx * fwd.getStepX() + dz * fwd.getStepZ();
+        int c = dx * right.getStepX() + dz * right.getStepZ();
+        int y = b.getY() - start.getY();
+        return a >= 0 && a < length && c >= 0 && c < width && y >= 0 && y < height;
     }
 
     /** Brak wody/lawy w kopanym bloku i jego 6 sasiadach. */
