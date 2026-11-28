@@ -19,7 +19,8 @@ Mod kliencki, ktory kopie prostopadloscian np. 25x25x5:
 Minecraft 1.21.11 + Fabric Loader + Fabric API (1.21.11). JAR wrzuc do .minecraft/mods
 
 ## Uzycie
-Stan JEDEN BLOK PRZED lewym rogiem obszaru, twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec). Mod sam wykopie komorke w rogu, wejdzie do niej na shifcie, plynnie skreci glowe w prawo, wykopie pasek 1x2 wzdluz przedniej krawedzi i zacznie faza 1 od prawej strony w lewo:
+Praca w tle: mod dziala tez, gdy okno Minecrafta jest w tle (przelaczone na inne okno). W grze wylacz pauze po utracie fokusu: F3+P (inaczej w grze jednoosobowej swiat sie zatrzyma).
+Stan JEDEN BLOK PRZED lewym rogiem obszaru, twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec). Mod sam wykopie komorke w rogu, wejdzie do niej, plynnie skreci glowe w prawo, wykopie pasek 1x2 wzdluz przedniej krawedzi, na koncu ustawi sie idealnie na srodku bloku w prawym rogu patrzac idealnie do przodu, przejdzie bez zatrzymywania w lewo do konca obszaru (kopiac blok pod celownikiem) i zacznie faza 1 od lewej strony w prawo:
   /dig start 25 25 5     dlugosc (przed siebie) x szerokosc (w prawo) x wysokosc (w gore, max 6)
   /dig start             to samo co 25 25 5
   /dig stop              stop

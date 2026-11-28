@@ -1,6 +1,7 @@
 package dev.areadigger;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -27,7 +28,9 @@ import java.util.List;
  * Ustawienie: stan JEDEN BLOK PRZED lewym rogiem obszaru, twarza w kierunku kopania.
  *
  * Faza 0 (wejscie): wykopuje komorke w rogu, wchodzi do niej na shifcie, plynnie obraca glowe w prawo
- *   i kopie pasek 1x2 wzdluz przedniej krawedzi na cala szerokosc; potem wraca glowa do przodu.
+ *   i kopie pasek 1x2 wzdluz przedniej krawedzi na cala szerokosc; na koniec staje idealnie na srodku bloku
+ *   w prawym rogu i patrzy idealnie do przodu, a potem (krok 5) idzie w lewo do konca obszaru nie zatrzymujac sie
+ *   i kopie blok pod celownikiem (dziala tez w tle).
  *
  * Faza 1 (2 dolne warstwy): gracz idzie bokiem (pierwszy rzad w lewo) wzdluz rzedu i kopie blok 2x2 (2 w glab, 2 w gore) przed soba,
  *   z plynnym obracaniem glowy w strone kopanego bloku. Po dojsciu do konca rzedu robi 2 kroki do przodu
@@ -77,7 +80,7 @@ public class Digger {
     public String status() {
         if (!active) return "Nieaktywny.";
         return "Aktywny: " + length + "x" + width + "x" + height + ", faza " + phase
-            + (phase == 0 ? ", wejscie, krok " + (preState + 1) + "/5" : phase == 1 ? ", rzad " + (row + 1) + "/" + rows()
+            + (phase == 0 ? ", wejscie, krok " + (preState + 1) + "/6" : phase == 1 ? ", rzad " + (row + 1) + "/" + rows()
             : phase == 2 && wps != null ? ", punkt " + wpIdx + "/" + wps.length
             : phase == 4 ? ", powrot na miejsce startu"
             : phase == 5 ? ", czekam na odnowienie (cykl " + cycle + ")" : "");
@@ -145,6 +148,7 @@ public class Digger {
         mc.options.keyLeft.setDown(false);
         mc.options.keyRight.setDown(false);
         mc.options.keySprint.setDown(false);
+        mc.options.keyAttack.setDown(false);
     }
 
     public void tick(Minecraft mc) {
@@ -157,7 +161,8 @@ public class Digger {
         sentYaw = p.getYRot();
         sentPitch = p.getXRot();
         releaseMove(mc);
-        if (mc.screen != null) return; // otwarte okno = pauza
+        // otwarte okno = pauza; wyjatek: automatyczny ekran pauzy po przelaczeniu na inne okno (praca w tle)
+        if (mc.screen != null && !(mc.screen instanceof PauseScreen && !mc.isWindowActive())) return;
         if (!p.isAlive() || p.getHealth() < 6f) {
             stop(mc, "Za malo HP - stop.");
             return;
@@ -217,7 +222,7 @@ public class Digger {
     }
 
     /**
-     * Wejscie: 0) kopie komorke w rogu (2 wysokosci), 1) wchodzi do niej na shifcie,
+     * Wejscie: 0) kopie komorke w rogu (2 wysokosci), 1) wchodzi do niej,
      * 2) plynnie obraca glowe o 90 stopni w prawo, 3) kopie pasek 1x2 wzdluz przedniej krawedzi
      * na cala szerokosc, 4) obraca glowe z powrotem do przodu i zaczyna faze 1 (od prawej, w lewo).
      */
@@ -225,7 +230,7 @@ public class Digger {
         Level level = mc.level;
         int lowLayers = Math.min(2, height);
         if (tickCounter % 20 == 0) {
-            p.displayClientMessage(Component.literal("Wejscie: krok " + (preState + 1) + "/5"), true);
+            p.displayClientMessage(Component.literal("Wejscie: krok " + (preState + 1) + "/6"), true);
         }
         switch (preState) {
             case 0: {
@@ -253,14 +258,13 @@ public class Digger {
                 Vec3 c = Vec3.atBottomCenterOf(start);
                 double dx = c.x - p.getX();
                 double dz = c.z - p.getZ();
-                if (Math.sqrt(dx * dx + dz * dz) < 0.12) {
+                if (Math.sqrt(dx * dx + dz * dz) < 0.25) { // dokladne wycentrowanie robi krok 4
                     preState = 2;
                     return;
                 }
                 checkProgress(mc, 501000);
                 smoothLook(p, fwdYaw, 10f);
-                mc.options.keyShift.setDown(true); // wchodzimy na shifcie
-                moveToward(mc, p, dx, dz, false);
+                moveToward(mc, p, dx, dz, false); // wchodzimy normalnie, bez shifta
                 return;
             }
             case 2: {
@@ -310,19 +314,72 @@ public class Digger {
                 else smoothLook(p, lookYaw, 10f);
                 return;
             }
-            default: {
+            case 4: {
+                // krok 4: idealnie na srodek komorki w prawym rogu i spojrzenie idealnie do przodu
                 lookYaw = fwdYaw;
-                smoothLook(p, fwdYaw, 10f);
-                if (Math.abs(Mth.wrapDegrees(fwdYaw - p.getYRot())) < 3f) {
-                    phase = 1;
-                    row = 0;
-                    colPtr = 0;
-                    curTarget = null;
-                    tickCounter = 0;
-                    stuckTicks = 0;
+                checkProgress(mc, 504000);
+                Vec3 c = Vec3.atBottomCenterOf(areaCell(0, width - 1));
+                double dx = c.x - p.getX();
+                double dz = c.z - p.getZ();
+                double dist = Math.sqrt(dx * dx + dz * dz);
+                boolean posOk = dist < 0.05;
+                smoothLook(p, fwdYaw, 0f);
+                if (!posOk) {
+                    if (dist < 0.6) mc.options.keyShift.setDown(true); // ostatnie centymetry na shifcie
+                    moveToward(mc, p, dx, dz, false);
+                    if (++walkTicks > 1200) {
+                        stop(mc, "Nie moge wycentrowac sie w rogu - stop.");
+                    }
+                    return;
+                }
+                float dyaw = Mth.wrapDegrees(fwdYaw - p.getYRot());
+                if (Math.abs(dyaw) < 0.6f && Math.abs(p.getXRot()) < 0.6f) {
+                    p.setYRot(p.getYRot() + dyaw); // dokladnie do przodu
+                    p.setXRot(0f);                 // dokladnie poziomo
+                    preState = 5; // -> krok 5: przejscie w lewo
+                    walkTicks = 0;
                     progressTicks = 0;
                     lastKey = -1;
                 }
+                return;
+            }
+            case 5: {
+                // krok 5: glowa nieruchoma (idealnie do przodu), idzie w lewo bez zatrzymywania do konca obszaru
+                // i caly czas kopie blok pod celownikiem (tak jak przy trzymanym LPM, ale bez klawisza myszy -
+                // dziala tez, gdy okno gry jest w tle)
+                lookYaw = fwdYaw;
+                double t = tCoord(p);
+                if (t <= 0.12) {
+                    preState = 6;
+                    return;
+                }
+                checkProgress(mc, 505000 + (int) Math.floor(t));
+                if (tickCounter % 20 == 0) {
+                    p.displayClientMessage(Component.literal("Wejscie: przejscie w lewo, kolumna "
+                        + (int) Math.floor(t + 0.5) + " -> 0"), true);
+                }
+                digCrosshair(mc, p);
+                if (!active) return; // digCrosshair moglo zatrzymac moda
+                double corr = Mth.clamp(-sCoord(p) * 3.0, -0.6, 0.6); // lekka korekta dryfu przod/tyl
+                double mx = -right.getStepX() + fwd.getStepX() * corr;
+                double mz = -right.getStepZ() + fwd.getStepZ() * corr;
+                moveToward(mc, p, mx, mz, false);
+                if (++walkTicks > 800) {
+                    stop(mc, "Utknal podczas przejscia w lewo - stop.");
+                }
+                return;
+            }
+            default: {
+                // koniec wejscia - faza 1 (zaczyna od lewego konca, bo tam jestesmy)
+                lookYaw = fwdYaw;
+                phase = 1;
+                row = 0;
+                colPtr = 0;
+                curTarget = null;
+                tickCounter = 0;
+                stuckTicks = 0;
+                progressTicks = 0;
+                lastKey = -1;
             }
         }
     }
@@ -362,7 +419,7 @@ public class Digger {
             return;
         }
         lookYaw = fwdYaw;
-        boolean rightward = row % 2 == 1; // po pasku startowym zaczynamy od prawej, idac w lewo
+        boolean rightward = row % 2 == 0; // po przejsciu w lewo (faza 0) stoimy na lewym koncu - rzad 0 idzie w prawo
 
         while (colPtr < width && allAir(level, columnBlocks(row, colIndex(colPtr, rightward), lowLayers))) {
             colPtr++;
@@ -851,6 +908,34 @@ public class Digger {
             if (!selectTool(mc, p, hst)) return;
         }
 
+        mc.gameMode.continueDestroyBlock(hp, hit.getDirection());
+        p.swing(InteractionHand.MAIN_HAND);
+    }
+
+    /** Kopie to, na co wskazuje celownik (rotacja bez zmian), jesli to blok z obszaru. Nie uzywa klawisza myszy. */
+    private void digCrosshair(Minecraft mc, LocalPlayer p) {
+        Level level = mc.level;
+        Vec3 eye = p.getEyePosition();
+        float pr = sentPitch * ((float) Math.PI / 180F);
+        float yr = -sentYaw * ((float) Math.PI / 180F);
+        Vec3 look = new Vec3(Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr));
+        Vec3 end = eye.add(look.x * 4.5, look.y * 4.5, look.z * 4.5);
+        BlockHitResult hit = level.clip(new ClipContext(eye, end,
+            ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        if (hit == null || hit.getType() != HitResult.Type.BLOCK) return;
+        BlockPos hp = hit.getBlockPos();
+        if (!inArea(hp)) return;
+        BlockState hs = level.getBlockState(hp);
+        if (hs.isAir()) return;
+        if (hs.getDestroySpeed(level, hp) < 0f) {
+            stop(mc, "Niezniszczalny blok przy " + hp.toShortString() + " - stop.");
+            return;
+        }
+        if (!safe(level, hp)) {
+            stop(mc, "Woda lub lawa przy " + hp.toShortString() + " - stop.");
+            return;
+        }
+        if (!selectTool(mc, p, hs)) return;
         mc.gameMode.continueDestroyBlock(hp, hit.getDirection());
         p.swing(InteractionHand.MAIN_HAND);
     }
