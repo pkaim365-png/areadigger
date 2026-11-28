@@ -1,7 +1,7 @@
 # AreaDigger (Fabric 1.21.11)
 
 Mod kliencki, ktory kopie prostopadloscian np. 25x25x5:
-1. Faza 1 - dwie dolne warstwy naraz (tunel 2-blokowy, wezykiem).
+1. Faza 1 - dwie dolne warstwy naraz: idziesz w prawo i kopiesz 2x2 przed soba (glowa obraca sie plynnie), potem 2 kratki do przodu i z powrotem (wezykiem).
 2. Faza 2 - pozostale warstwy: patrzy prosto w gore i kopie kolumne nad soba, wracajac wezykiem.
 
 ## Budowanie JAR-a
@@ -19,7 +19,7 @@ Mod kliencki, ktory kopie prostopadloscian np. 25x25x5:
 Minecraft 1.21.11 + Fabric Loader + Fabric API (1.21.11). JAR wrzuc do .minecraft/mods
 
 ## Uzycie
-Stan na PODLODZE w rogu obszaru (nad podloga ma byc wolne miejsce), patrz w kierunku kopania:
+Stan W LEWYM ROGU obszaru (na komorce startowej), twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec):
   /dig start 25 25 5     dlugosc (przed siebie) x szerokosc (w prawo) x wysokosc (w gore, max 6)
   /dig start             to samo co 25 25 5
   /dig stop              stop
@@ -31,7 +31,8 @@ Ustawienia (zapisuja sie same w config/areadigger.json):
   /dig eatlevel 14             jedz gdy glod <= 14 (0-20)
   /dig repair true|false       Auto Repair
   /dig repaircmd /repair       komenda naprawy (nie czesciej niz co 10 s)
-  /dig repairpct 20            prog wytrzymalosci w %
+  /dig repairdelay 15          co ile minut wysylac komende naprawy
+  /dig repairpct 20            prog wytrzymalosci w % (dla Auto Replace)
   /dig replace true|false      Auto Replace (zamiana kilofa na lepszy z hotbara)
   /dig timer 1 5 /sell all     timer 1: komenda co 5 minut
   /dig timer 1 off             wylacz timer (sa 3 timery)

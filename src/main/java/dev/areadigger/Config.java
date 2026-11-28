@@ -13,7 +13,8 @@ public class Config {
     public int eatBelow = 14;            // jedz gdy glod <= tej wartosci (0-20)
     public boolean autoRepair = false;
     public String repairCommand = "/repair";
-    public int repairPercent = 20;       // prog wytrzymalosci (%)
+    public int repairPercent = 20;       // prog wytrzymalosci (%) - uzywany przez Auto Replace
+    public int repairMinutes = 15;       // co ile minut wysylac komende naprawy
     public boolean autoReplace = true;   // zamien kilof na lepszy z hotbara
     public String[] timerCommands = {"", "", ""};
     public int[] timerMinutes = {1, 1, 1};
@@ -52,5 +53,6 @@ public class Config {
         if (timerCommands == null || timerCommands.length != 3) timerCommands = new String[]{"", "", ""};
         if (timerMinutes == null || timerMinutes.length != 3) timerMinutes = new int[]{1, 1, 1};
         if (repairCommand == null) repairCommand = "/repair";
+        if (repairMinutes <= 0) repairMinutes = 15;
     }
 }
