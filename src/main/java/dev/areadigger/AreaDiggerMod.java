@@ -1,0 +1,145 @@
+package dev.areadigger;
+
+import com.mojang.brigadier.arguments.BoolArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+import java.util.function.Consumer;
+
+public class AreaDiggerMod implements ClientModInitializer {
+    private static Config cfg;
+    private static Digger digger;
+
+    @Override
+    public void onInitializeClient() {
+        cfg = Config.load();
+        digger = new Digger(cfg);
+        ClientTickEvents.END_CLIENT_TICK.register(digger::tick);
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            LiteralArgumentBuilder<FabricClientCommandSource> root = ClientCommandManager.literal("dig");
+
+            // /dig start [dlugosc szerokosc wysokosc]
+            root.then(ClientCommandManager.literal("start")
+                .executes(ctx -> start(ctx, 25, 25, 5))
+                .then(ClientCommandManager.argument("length", IntegerArgumentType.integer(1, 200))
+                .then(ClientCommandManager.argument("width", IntegerArgumentType.integer(1, 200))
+                .then(ClientCommandManager.argument("height", IntegerArgumentType.integer(1, 6))
+                    .executes(ctx -> start(ctx,
+                        IntegerArgumentType.getInteger(ctx, "length"),
+                        IntegerArgumentType.getInteger(ctx, "width"),
+                        IntegerArgumentType.getInteger(ctx, "height")))))));
+
+            root.then(ClientCommandManager.literal("stop").executes(ctx -> {
+                digger.stop(Minecraft.getInstance(), "Zatrzymano.");
+                return 1;
+            }));
+
+            root.then(ClientCommandManager.literal("status").executes(ctx -> {
+                say(ctx, digger.status());
+                return 1;
+            }));
+
+            root.then(ClientCommandManager.literal("config").executes(ctx -> {
+                say(ctx, "Auto Eat: " + onOff(cfg.autoEat) + " (jedz przy glodzie <= " + cfg.eatBelow + ")");
+                say(ctx, "Auto Repair: " + onOff(cfg.autoRepair) + " komenda: " + cfg.repairCommand
+                    + " prog: " + cfg.repairPercent + "%");
+                say(ctx, "Auto Replace: " + onOff(cfg.autoReplace));
+                for (int i = 0; i < 3; i++) {
+                    String c = cfg.timerCommands[i];
+                    say(ctx, "Timer " + (i + 1) + ": "
+                        + ((c == null || c.isBlank()) ? "wylaczony" : c + " co " + cfg.timerMinutes[i] + " min"));
+                }
+                return 1;
+            }));
+
+            root.then(toggle("eat", v -> cfg.autoEat = v, "Auto Eat"));
+            root.then(toggle("repair", v -> cfg.autoRepair = v, "Auto Repair"));
+            root.then(toggle("replace", v -> cfg.autoReplace = v, "Auto Replace"));
+
+            root.then(ClientCommandManager.literal("eatlevel")
+                .then(ClientCommandManager.argument("value", IntegerArgumentType.integer(0, 20)).executes(ctx -> {
+                    cfg.eatBelow = IntegerArgumentType.getInteger(ctx, "value");
+                    cfg.save();
+                    say(ctx, "Jedz przy glodzie <= " + cfg.eatBelow);
+                    return 1;
+                })));
+
+            root.then(ClientCommandManager.literal("repairpct")
+                .then(ClientCommandManager.argument("value", IntegerArgumentType.integer(1, 90)).executes(ctx -> {
+                    cfg.repairPercent = IntegerArgumentType.getInteger(ctx, "value");
+                    cfg.save();
+                    say(ctx, "Prog wytrzymalosci: " + cfg.repairPercent + "%");
+                    return 1;
+                })));
+
+            root.then(ClientCommandManager.literal("repaircmd")
+                .then(ClientCommandManager.argument("command", StringArgumentType.greedyString()).executes(ctx -> {
+                    cfg.repairCommand = StringArgumentType.getString(ctx, "command");
+                    cfg.save();
+                    say(ctx, "Komenda naprawy: " + cfg.repairCommand);
+                    return 1;
+                })));
+
+            // /dig timer <1-3> off   |   /dig timer <1-3> <minuty> <komenda...>
+            root.then(ClientCommandManager.literal("timer")
+                .then(ClientCommandManager.argument("n", IntegerArgumentType.integer(1, 3))
+                    .then(ClientCommandManager.literal("off").executes(ctx -> {
+                        int n = IntegerArgumentType.getInteger(ctx, "n") - 1;
+                        cfg.timerCommands[n] = "";
+                        cfg.save();
+                        say(ctx, "Timer " + (n + 1) + " wylaczony.");
+                        return 1;
+                    }))
+                    .then(ClientCommandManager.argument("minutes", IntegerArgumentType.integer(1, 600))
+                        .then(ClientCommandManager.argument("command", StringArgumentType.greedyString())
+                            .executes(ctx -> {
+                                int n = IntegerArgumentType.getInteger(ctx, "n") - 1;
+                                cfg.timerMinutes[n] = IntegerArgumentType.getInteger(ctx, "minutes");
+                                cfg.timerCommands[n] = StringArgumentType.getString(ctx, "command");
+                                cfg.save();
+                                say(ctx, "Timer " + (n + 1) + ": " + cfg.timerCommands[n]
+                                    + " co " + cfg.timerMinutes[n] + " min");
+                                return 1;
+                            })))));
+
+            dispatcher.register(root);
+        });
+    }
+
+    private static int start(CommandContext<FabricClientCommandSource> ctx, int l, int w, int h) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return 0;
+        digger.begin(mc.player, l, w, h);
+        say(ctx, "Start kopania " + l + "x" + w + "x" + h
+            + " (faza 1: 2 dolne warstwy, faza 2: reszta patrzac w gore). Zatrzymanie: /dig stop");
+        return 1;
+    }
+
+    private static LiteralArgumentBuilder<FabricClientCommandSource> toggle(String name, Consumer<Boolean> setter, String label) {
+        return ClientCommandManager.literal(name)
+            .then(ClientCommandManager.argument("value", BoolArgumentType.bool()).executes(ctx -> {
+                boolean v = BoolArgumentType.getBool(ctx, "value");
+                setter.accept(v);
+                cfg.save();
+                say(ctx, label + ": " + onOff(v));
+                return 1;
+            }));
+    }
+
+    private static String onOff(boolean b) {
+        return b ? "WLACZONE" : "wylaczone";
+    }
+
+    private static void say(CommandContext<FabricClientCommandSource> ctx, String msg) {
+        ctx.getSource().sendFeedback(Component.literal("[AreaDigger] " + msg));
+    }
+}

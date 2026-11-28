@@ -1,0 +1,20 @@
+{
+	"schemaVersion": 1,
+	"id": "areadigger",
+	"version": "${version}",
+	"name": "AreaDigger",
+	"description": "Kopie prostopadloscian (np. 25x25x5): najpierw 2 dolne warstwy, potem reszta patrzac w gore.",
+	"license": "CC0-1.0",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"dev.areadigger.AreaDiggerMod"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.18.0",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
