@@ -40,7 +40,7 @@ import java.util.List;
  *                     (max MAX_SWEEP_REPEATS powtorzen).
  *  3 DALEKI ROG -> 4 GORNE WARSTWY -> 5 SPRZATANIE -> 6 POWROT -> 7 CZEKANIE (petla).
  *
- * Wiele generatorow (max 5): po sprzataniu generatora idzie na wspolrzedne nastepnego (marsz prosta linia, bez omijania; tylko skok na bloki do 1 wysokosci)
+ * Wiele generatorow (max 5): po sprzataniu generatora idzie na wspolrzedne nastepnego (marsz po osiach, bez omijania; tylko skok na bloki do 1 wysokosci)
  * i powtarza fazy 0-5 (te same wymiary, ten sam kierunek). Po ostatnim wraca na pozycje startowa pierwszego.
  */
 public class Digger {
@@ -71,6 +71,7 @@ public class Digger {
     private final List<BlockPos> stands = new ArrayList<>(); // [0] = start 1. generatora, reszta z okna ustawien
     private int curGen;
     private double travelX, travelZ;
+    private boolean travelXFirst;   // marsz po osiach: najpierw dluzsza os (X lub Z), potem krotsza
     private int travelThen;
     private boolean fallbackDone;   // w tym cyklu juz raz poszlismy do "najmniej wykopanego"
     private boolean forceVisit;      // idziemy do generatora mimo przekroczenia progu (tryb "least") - bez ponownego pomijania
@@ -879,6 +880,8 @@ public class Digger {
         travelX = x;
         travelZ = z;
         travelThen = then;
+        LocalPlayer tp = Minecraft.getInstance().player;
+        travelXFirst = tp == null || Math.abs(x - tp.getX()) >= Math.abs(z - tp.getZ());
         curTarget = null;
         walkTicks = 0;
         progressTicks = 0;
@@ -906,7 +909,7 @@ public class Digger {
             return;
         }
         if (tickCounter % 20 == 0) {
-            p.displayClientMessage(Component.literal("Marsz do " + (int) Math.floor(travelX) + " "
+            p.displayClientMessage(Component.literal("Marsz [v16, po osiach, bez omijania] do " + (int) Math.floor(travelX) + " "
                 + (int) Math.floor(travelZ) + ", jeszcze " + (int) dist + " blokow"), true);
         }
         if (dist < 0.8 && (travelThen != TRAVEL_NEXT_GEN || p.onGround())) {
@@ -939,20 +942,39 @@ public class Digger {
             }
             return;
         }
-        // idziemy prosto na cel; skaczemy tylko, gdy przed nami jest przeszkoda, na ktora da sie wskoczyc
+        // marsz PO OSIACH (najpierw dluzsza, potem krotsza): wtedy na przeszkode idziemy prosto na wprost, a nie pod katem,
+        // wiec postac wskakuje na blok zamiast slizgac sie wzdluz jego sciany. Skaczemy tylko na to, na co da sie wskoczyc.
         Level level = mc.level;
-        double ux = dx / dist;
-        double uz = dz / dist;
+        double mx;
+        double mz;
+        if (travelXFirst) {
+            mx = Math.abs(dx) > 0.5 ? dx : 0.0;
+            mz = mx == 0.0 ? dz : 0.0;
+        } else {
+            mz = Math.abs(dz) > 0.5 ? dz : 0.0;
+            mx = mz == 0.0 ? dx : 0.0;
+        }
+        double mlen = Math.sqrt(mx * mx + mz * mz);
+        if (mlen < 1e-6) { // oba odchylenia mniejsze niz 0.5 - dojdz po prostej
+            mx = dx;
+            mz = dz;
+            mlen = Math.max(1e-6, dist);
+        }
+        double ux = mx / mlen;
+        double uz = mz / mlen;
         // tuz przy celu (< 3 blokow) sprawdzamy tylko srodek - cel moze stac przy wyzszych elementach
         boolean near = dist < 3.0;
         double spread = near ? 0.0 : 0.35;
-        float heading = (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
+        float heading = (float) (Mth.atan2(mz, mx) * 180.0 / Math.PI) - 90f;
         smoothLook(p, heading, 10f);
         int ahead = obstacleAhead(level, p, ux, uz, 0.0, 0.9, spread);
-        if (p.onGround() && (ahead == 1 || p.horizontalCollision && ahead < 2 || near && ahead > 0)) {
+        boolean blocked = p.onGround() && p.horizontalCollision;
+        if (p.onGround() && (ahead == 1 || blocked && ahead < 2 || near && ahead > 0)) {
             mc.options.keyJump.setDown(true); // przeszkoda do przeskoczenia - skok
         }
-        moveToward(mc, p, dx, dz, dist > 4.0 && p.getFoodData().getFoodLevel() > 6);
+        // sciana nie do przeskoczenia: stoimy przy niej zamiast slizgac sie wzdluz
+        boolean wall = blocked && ahead == 2 && !near;
+        if (!wall) moveToward(mc, p, mx, mz, mlen > 4.0 && p.getFoodData().getFoodLevel() > 6);
         if (++walkTicks > 6000) travelStuck(mc, p);
     }
 
