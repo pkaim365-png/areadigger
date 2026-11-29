@@ -40,7 +40,7 @@ import java.util.List;
  *                     (max MAX_SWEEP_REPEATS powtorzen).
  *  3 DALEKI ROG -> 4 GORNE WARSTWY -> 5 SPRZATANIE -> 6 POWROT -> 7 CZEKANIE (petla).
  *
- * Wiele generatorow (max 5): po sprzataniu generatora idzie na wspolrzedne nastepnego (marsz po osiach, bez omijania; tylko skok na bloki do 1 wysokosci)
+ * Wiele generatorow (max 5): po sprzataniu generatora idzie na wspolrzedne nastepnego (powrot na blok startowy, potem marsz kardynalny: skok na bloki do 1 wysokosci, sciany obchodzone bokiem)
  * i powtarza fazy 0-5 (te same wymiary, ten sam kierunek). Po ostatnim wraca na pozycje startowa pierwszego.
  */
 public class Digger {
@@ -71,7 +71,16 @@ public class Digger {
     private final List<BlockPos> stands = new ArrayList<>(); // [0] = start 1. generatora, reszta z okna ustawien
     private int curGen;
     private double travelX, travelZ;
-    private boolean travelXFirst;   // marsz po osiach: najpierw dluzsza os (X lub Z), potem krotsza
+    private boolean travelXFirst;   // marsz kardynalny: najpierw KROTSZA os (X lub Z), potem dluzsza
+    private Direction detourSide;   // obchodzenie sciany: kierunek bocznego marszu (null = brak)
+    private Direction detourGoal;   // kierunek celu, ktory obchodzimy
+    private Direction lastSide;     // ostatnio wybrana strona obchodzenia
+    private int detourFlips;        // ile razy zmieniono strone obchodzenia
+    private int blockedTicks;       // ile ticków pchamy sie w przeszkode bez ruchu
+    private double lastTx, lastTz;
+    private static final int HOME_END = 0, HOME_NEXT = 1;
+    private int homeThen;           // po powrocie na blok startowy: koniec / marsz do nastepnego generatora
+    private double retX, retZ;      // punkt, do ktorego wracamy na koniec generatora
     private int travelThen;
     private boolean fallbackDone;   // w tym cyklu juz raz poszlismy do "najmniej wykopanego"
     private boolean forceVisit;      // idziemy do generatora mimo przekroczenia progu (tryb "least") - bez ponownego pomijania
@@ -757,20 +766,34 @@ public class Digger {
         return null;
     }
 
+    /** Powrot na blok startowy biezacego generatora (po wykopanym obszarze); potem koniec albo marsz do nastepnego. */
+    private void beginHome(int then) {
+        phase = PH_HOME;
+        homeState = 0;
+        homeThen = then;
+        if (curGen == 0) {
+            retX = homeX;
+            retZ = homeZ;
+        } else {
+            retX = standPos.getX() + 0.5;
+            retZ = standPos.getZ() + 0.5;
+        }
+        walkTicks = 0;
+        curTarget = null;
+        progressTicks = 0;
+        lastKey = -1;
+    }
+
     private void phaseCleanup(Minecraft mc, LocalPlayer p) {
         BlockPos left = findLeftover(mc.level);
         if (left == null) {
             if (stands.size() > 1) {
-                p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1) + " gotowy."), false);
-                goToNextOrHome(mc, p);
+                p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1)
+                    + " gotowy - wracam na blok, na ktorym zaczalem."), false);
+                beginHome(HOME_NEXT);
                 return;
             }
-            phase = PH_HOME; // wszystko wykopane - wracamy na miejsce startu
-            homeState = 0;
-            walkTicks = 0;
-            curTarget = null;
-            progressTicks = 0;
-            lastKey = -1;
+            beginHome(HOME_END); // wszystko wykopane - wracamy na miejsce startu
             return;
         }
         if (tickCounter % 20 == 0) {
@@ -881,7 +904,13 @@ public class Digger {
         travelZ = z;
         travelThen = then;
         LocalPlayer tp = Minecraft.getInstance().player;
-        travelXFirst = tp == null || Math.abs(x - tp.getX()) >= Math.abs(z - tp.getZ());
+        travelXFirst = tp == null || Math.abs(x - tp.getX()) <= Math.abs(z - tp.getZ()); // X pierwsze, gdy X jest krotsza osia
+        detourSide = null;
+        detourGoal = null;
+        detourFlips = 0;
+        blockedTicks = 0;
+        lastTx = tp == null ? 0 : tp.getX();
+        lastTz = tp == null ? 0 : tp.getZ();
         curTarget = null;
         walkTicks = 0;
         progressTicks = 0;
@@ -890,10 +919,9 @@ public class Digger {
     }
 
     /**
-     * Marsz do (travelX, travelZ): prosta linia, dokladnie tam, gdzie patrzy celownik. ZADNEGO omijania przeszkod -
-     * tylko skok na przeszkode, ktora gracz faktycznie moze pokonac (blok o wysokosci max 1 z wolnym miejscem nad nim,
-     * np. blok, a na nim trapdoor). Sciana nie do przeskoczenia = postac stoi przy niej, a po braku postepu mod sie zatrzymuje.
-     * Po dojsciu: kolejny generator -> faza 0, albo powrot -> koncowe ustawienie w fazie powrotu.
+     * Marsz do (travelX, travelZ) z bloku startowego: ruch kardynalny (glowa tylko 0/90/180/270 stopni, obrot plynny),
+     * najpierw krotsza os, potem dluzsza. Skok na bloki do 1 wysokosci; sciana nie do przeskoczenia = skret o 90 stopni
+     * i marsz wzdluz niej, az droga w kierunku celu bedzie wolna. Gdy nic nie pomaga (90 s bez postepu) - powrot na start.
      */
     private void phaseTravel(Minecraft mc, LocalPlayer p) {
         double dx = travelX - p.getX();
@@ -909,7 +937,7 @@ public class Digger {
             return;
         }
         if (tickCounter % 20 == 0) {
-            p.displayClientMessage(Component.literal("Marsz [v16, po osiach, bez omijania] do " + (int) Math.floor(travelX) + " "
+            p.displayClientMessage(Component.literal("Marsz [v18, kardynalnie, krotsza os pierwsza] do " + (int) Math.floor(travelX) + " "
                 + (int) Math.floor(travelZ) + ", jeszcze " + (int) dist + " blokow"), true);
         }
         if (dist < 0.8 && (travelThen != TRAVEL_NEXT_GEN || p.onGround())) {
@@ -934,6 +962,9 @@ public class Digger {
             } else {
                 phase = PH_HOME;
                 homeState = 1; // dokladne ustawienie na miejscu startu + kat patrzenia
+                homeThen = HOME_END;
+                retX = homeX;
+                retZ = homeZ;
                 walkTicks = 0;
                 curTarget = null;
                 progressTicks = 0;
@@ -942,40 +973,94 @@ public class Digger {
             }
             return;
         }
-        // marsz PO OSIACH (najpierw dluzsza, potem krotsza): wtedy na przeszkode idziemy prosto na wprost, a nie pod katem,
-        // wiec postac wskakuje na blok zamiast slizgac sie wzdluz jego sciany. Skaczemy tylko na to, na co da sie wskoczyc.
+        // ruch KARDYNALNY: glowa zawsze na 0/90/180/270 stopni (obrot plynny), idziemy tylko prosto w tym kierunku.
+        // Najpierw krotsza os, potem dluzsza. Skaczemy na to, na co da sie wskoczyc; sciana nie do przeskoczenia =
+        // skret o 90 stopni w bok i marsz wzdluz sciany, az droga w kierunku celu bedzie wolna.
         Level level = mc.level;
-        double mx;
-        double mz;
-        if (travelXFirst) {
-            mx = Math.abs(dx) > 0.5 ? dx : 0.0;
-            mz = mx == 0.0 ? dz : 0.0;
-        } else {
-            mz = Math.abs(dz) > 0.5 ? dz : 0.0;
-            mx = mz == 0.0 ? dx : 0.0;
-        }
-        double mlen = Math.sqrt(mx * mx + mz * mz);
-        if (mlen < 1e-6) { // oba odchylenia mniejsze niz 0.5 - dojdz po prostej
-            mx = dx;
-            mz = dz;
-            mlen = Math.max(1e-6, dist);
-        }
-        double ux = mx / mlen;
-        double uz = mz / mlen;
-        // tuz przy celu (< 3 blokow) sprawdzamy tylko srodek - cel moze stac przy wyzszych elementach
-        boolean near = dist < 3.0;
+        Direction goal;
+        if (travelXFirst) goal = Math.abs(dx) > 0.5 ? xDir(dx) : zDir(dz);
+        else goal = Math.abs(dz) > 0.5 ? zDir(dz) : xDir(dx);
+        boolean near = dist < 3.0; // tuz przy celu nie obchodzimy scian (cel moze stac przy wyzszych elementach)
         double spread = near ? 0.0 : 0.35;
-        float heading = (float) (Mth.atan2(mz, mx) * 180.0 / Math.PI) - 90f;
-        smoothLook(p, heading, 10f);
-        int ahead = obstacleAhead(level, p, ux, uz, 0.0, 0.9, spread);
+
         boolean blocked = p.onGround() && p.horizontalCollision;
+        double moved = Math.abs(p.getX() - lastTx) + Math.abs(p.getZ() - lastTz);
+        lastTx = p.getX();
+        lastTz = p.getZ();
+        if (blocked && moved < 0.01) blockedTicks++;
+        else blockedTicks = 0;
+
+        Direction moveDir = goal;
+        if (detourSide != null) {
+            if (goal != detourGoal || near
+                || obstacleAhead(level, p, goal.getStepX(), goal.getStepZ(), 0.0, 0.9, 0.65) < 2) {
+                detourSide = null; // droga w kierunku celu wolna (z zapasem) - wracamy na kurs
+            } else {
+                moveDir = detourSide;
+                if (obstacleAhead(level, p, moveDir.getStepX(), moveDir.getStepZ(), 0.0, 0.9) == 2 || blockedTicks > 25) {
+                    detourSide = detourSide.getOpposite(); // bok tez zablokowany - druga strona
+                    lastSide = detourSide;
+                    blockedTicks = 0;
+                    if (++detourFlips > 12) {
+                        travelStuck(mc, p);
+                        return;
+                    }
+                    moveDir = detourSide;
+                }
+            }
+        } else if (!near) {
+            int aheadGoal = obstacleAhead(level, p, goal.getStepX(), goal.getStepZ(), 0.0, 0.9, spread);
+            if (aheadGoal == 2 || blockedTicks > 25) {
+                detourSide = pickSide(level, p, goal, dx, dz);
+                detourGoal = goal;
+                lastSide = detourSide;
+                blockedTicks = 0;
+                moveDir = detourSide;
+            }
+        }
+
+        int ahead = obstacleAhead(level, p, moveDir.getStepX(), moveDir.getStepZ(), 0.0, 0.9, spread);
         if (p.onGround() && (ahead == 1 || blocked && ahead < 2 || near && ahead > 0)) {
             mc.options.keyJump.setDown(true); // przeszkoda do przeskoczenia - skok
         }
-        // sciana nie do przeskoczenia: stoimy przy niej zamiast slizgac sie wzdluz
-        boolean wall = blocked && ahead == 2 && !near;
-        if (!wall) moveToward(mc, p, mx, mz, mlen > 4.0 && p.getFoodData().getFoodLevel() > 6);
+        float yaw = moveDir.toYRot();
+        smoothLook(p, yaw, 10f);
+        if (Math.abs(Mth.wrapDegrees(yaw - p.getYRot())) < 10f) { // idziemy dopiero, gdy glowa jest juz w tym kierunku
+            moveToward(mc, p, moveDir.getStepX(), moveDir.getStepZ(),
+                detourSide == null && dist > 4.0 && p.getFoodData().getFoodLevel() > 6);
+        }
         if (++walkTicks > 6000) travelStuck(mc, p);
+    }
+
+    private static Direction xDir(double dx) {
+        return dx > 0 ? Direction.EAST : Direction.WEST;
+    }
+
+    private static Direction zDir(double dz) {
+        return dz > 0 ? Direction.SOUTH : Direction.NORTH;
+    }
+
+    /** Ile blokow w bok (po stronie side) trzeba przejsc, zeby droga w kierunku goal byla wolna (99 = brak w 12 blokach). */
+    private int clearDistance(Level level, LocalPlayer p, Direction goal, Direction side) {
+        int sign = side == goal.getClockWise() ? 1 : -1; // + = prawa strona wzgledem kierunku marszu
+        for (int l = 1; l <= 12; l++) {
+            if (obstacleAhead(level, p, goal.getStepX(), goal.getStepZ(), l * sign, 0.9, 0.65) < 2) return l;
+        }
+        return 99;
+    }
+
+    /** Wybiera strone obchodzenia sciany: krotsza droga bokiem; przy remisie - ta, w ktora i tak trzeba isc, potem ostatnia. */
+    private Direction pickSide(Level level, LocalPlayer p, Direction goal, double dx, double dz) {
+        double lateralDelta = goal.getAxis() == Direction.Axis.X ? dz : dx; // odchylenie na prostopadlej osi
+        Direction pref = goal.getClockWise();
+        if (Math.abs(lateralDelta) > 0.5) {
+            pref = goal.getAxis() == Direction.Axis.X ? zDir(dz) : xDir(dx);
+        } else if (lastSide != null && lastSide.getAxis() != goal.getAxis()) {
+            pref = lastSide;
+        }
+        int cp = clearDistance(level, p, goal, pref);
+        int co = clearDistance(level, p, goal, pref.getOpposite());
+        return co < cp ? pref.getOpposite() : pref;
     }
 
     /**
@@ -1051,9 +1136,9 @@ public class Digger {
                 tz = c.z;
                 thr = 0.25;
             } else {
-                tx = homeX;
-                tz = homeZ;
-                thr = 0.06;
+                tx = retX;
+                tz = retZ;
+                thr = homeThen == HOME_NEXT ? 0.25 : 0.06;
             }
             double dx = tx - p.getX();
             double dz = tz - p.getZ();
@@ -1067,9 +1152,13 @@ public class Digger {
                 float heading = (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
                 smoothLook(p, heading, 10f);
             }
-            if (homeState == 1 && dist < 0.6) mc.options.keyShift.setDown(true);
+            if (homeState == 1 && dist < 0.6 && homeThen == HOME_END) mc.options.keyShift.setDown(true);
             moveToward(mc, p, dx, dz, homeState == 0 && dist > 3.0 && p.getFoodData().getFoodLevel() > 6);
             if (++walkTicks > 1200) stop(mc, "Nie moge wrocic na miejsce startu - stop.");
+            return;
+        }
+        if (homeThen == HOME_NEXT) { // jestesmy na bloku startowym - ruszamy do kolejnego generatora
+            goToNextOrHome(mc, p);
             return;
         }
         smoothLook(p, homeYaw, homePitch);
