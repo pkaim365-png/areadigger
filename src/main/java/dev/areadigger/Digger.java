@@ -40,7 +40,7 @@ import java.util.List;
  *                     (max MAX_SWEEP_REPEATS powtorzen).
  *  3 DALEKI ROG -> 4 GORNE WARSTWY -> 5 SPRZATANIE -> 6 POWROT -> 7 CZEKANIE (petla).
  *
- * Wiele generatorow (max 5): po sprzataniu generatora idzie na wspolrzedne nastepnego (marsz z omijaniem scian i skokiem)
+ * Wiele generatorow (max 5): po sprzataniu generatora idzie na wspolrzedne nastepnego (marsz prosta linia, bez omijania; tylko skok na bloki do 1 wysokosci)
  * i powtarza fazy 0-5 (te same wymiary, ten sam kierunek). Po ostatnim wraca na pozycje startowa pierwszego.
  */
 public class Digger {
@@ -74,9 +74,6 @@ public class Digger {
     private int travelThen;
     private boolean fallbackDone;   // w tym cyklu juz raz poszlismy do "najmniej wykopanego"
     private boolean forceVisit;      // idziemy do generatora mimo przekroczenia progu (tryb "least") - bez ponownego pomijania
-    private int detourSign;      // omijanie sciany: 0 = brak, +1 / -1 = strona
-    private int lastDetour;      // ostatnio wybrana strona (preferowana przy kolejnym omijaniu)
-    private int detourFlips;     // ile razy zmieniono strone omijania
     private final java.util.Random rnd = new java.util.Random();
 
     private boolean active;
@@ -882,8 +879,6 @@ public class Digger {
         travelX = x;
         travelZ = z;
         travelThen = then;
-        detourSign = 0;
-        detourFlips = 0;
         curTarget = null;
         walkTicks = 0;
         progressTicks = 0;
@@ -892,15 +887,24 @@ public class Digger {
     }
 
     /**
-     * Marsz do (travelX, travelZ): prosta linia; sciana na wysokosci nog i glowy jest obchodzona bokiem (strona, gdzie
-     * najblizej wolne przejscie), przeszkoda tylko na wysokosci nog (1 blok) jest przeskakiwana. Bez prawdziwego
-     * szukania drogi (labirynt, woda, dziury). Po dojsciu: kolejny generator -> faza 0, albo powrot -> koncowe ustawienie w fazie powrotu.
+     * Marsz do (travelX, travelZ): prosta linia, dokladnie tam, gdzie patrzy celownik. ZADNEGO omijania przeszkod -
+     * tylko skok na przeszkode, ktora gracz faktycznie moze pokonac (blok o wysokosci max 1 z wolnym miejscem nad nim,
+     * np. blok, a na nim trapdoor). Sciana nie do przeskoczenia = postac stoi przy niej, a po braku postepu mod sie zatrzymuje.
+     * Po dojsciu: kolejny generator -> faza 0, albo powrot -> koncowe ustawienie w fazie powrotu.
      */
     private void phaseTravel(Minecraft mc, LocalPlayer p) {
         double dx = travelX - p.getX();
         double dz = travelZ - p.getZ();
         double dist = Math.sqrt(dx * dx + dz * dz);
-        checkProgress(mc, 800000 + (int) dist);
+        // brak zblizenia sie do celu o choc 1 blok przez 90 s = utknelismy
+        int tkey = 800000 + (int) dist;
+        if (tkey != lastKey) {
+            lastKey = tkey;
+            progressTicks = 0;
+        } else if (++progressTicks > 1800) {
+            travelStuck(mc, p);
+            return;
+        }
         if (tickCounter % 20 == 0) {
             p.displayClientMessage(Component.literal("Marsz do " + (int) Math.floor(travelX) + " "
                 + (int) Math.floor(travelZ) + ", jeszcze " + (int) dist + " blokow"), true);
@@ -935,52 +939,37 @@ public class Digger {
             }
             return;
         }
-        // omijanie przeszkod: sciana (nogi + glowa) -> obchodzimy bokiem; tylko poziom nog (1 blok) -> przeskakujemy
+        // idziemy prosto na cel; skaczemy tylko, gdy przed nami jest przeszkoda, na ktora da sie wskoczyc
         Level level = mc.level;
         double ux = dx / dist;
         double uz = dz / dist;
-        // tuz przy celu (< 3 blokow) nie omijamy scian - cel moze stac przy wyzszych elementach (slupki, ogrodzenie),
-        // wiec tylko wchodzimy / wskakujemy prosto na niego
+        // tuz przy celu (< 3 blokow) sprawdzamy tylko srodek - cel moze stac przy wyzszych elementach
         boolean near = dist < 3.0;
         double spread = near ? 0.0 : 0.35;
-        int ahead = obstacleAhead(level, p, ux, uz, 0.0, 0.9, spread);
-        double mx = dx;
-        double mz = dz;
-        if (detourSign != 0) {
-            if (ahead < 2 || near) {
-                detourSign = 0; // droga przed nami wolna (albo jestesmy blisko celu) - wracamy na kurs
-            } else {
-                double sx = -uz * detourSign;
-                double sz = ux * detourSign;
-                if (obstacleAhead(level, p, sx, sz, 0.0, 0.9) == 2) { // bok tez zablokowany - druga strona
-                    detourSign = -detourSign;
-                    lastDetour = detourSign;
-                    if (++detourFlips > 20) {
-                        stop(mc, "Nie moge ominac przeszkody - stop.");
-                        return;
-                    }
-                    sx = -sx;
-                    sz = -sz;
-                }
-                mx = sx;
-                mz = sz;
-            }
-        } else if (ahead == 2 && !near) {
-            detourSign = pickDetourSide(level, p, ux, uz);
-            lastDetour = detourSign;
-            mx = -uz * detourSign;
-            mz = ux * detourSign;
-        }
-        float heading = (float) (Mth.atan2(mz, mx) * 180.0 / Math.PI) - 90f;
+        float heading = (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
         smoothLook(p, heading, 10f);
-        double mlen = Math.sqrt(mx * mx + mz * mz);
-        int moveObst = obstacleAhead(level, p, mx / mlen, mz / mlen, 0.0, 0.9, spread);
-        if (p.onGround() && (moveObst == 1 || p.horizontalCollision && (moveObst < 2 || near)
-            || near && moveObst > 0)) {
-            mc.options.keyJump.setDown(true); // przeszkoda na wysokosci nog - przeskakujemy
+        int ahead = obstacleAhead(level, p, ux, uz, 0.0, 0.9, spread);
+        if (p.onGround() && (ahead == 1 || p.horizontalCollision && ahead < 2 || near && ahead > 0)) {
+            mc.options.keyJump.setDown(true); // przeszkoda do przeskoczenia - skok
         }
-        moveToward(mc, p, mx, mz, detourSign == 0 && dist > 4.0 && p.getFoodData().getFoodLevel() > 6);
-        if (++walkTicks > 6000) stop(mc, "Nie moge dojsc do celu - stop.");
+        moveToward(mc, p, dx, dz, dist > 4.0 && p.getFoodData().getFoodLevel() > 6);
+        if (++walkTicks > 6000) travelStuck(mc, p);
+    }
+
+    /**
+     * Marsz sie nie udaje (np. >90 s bez postepu): w drodze do kolejnego generatora wracamy na punkt startu
+     * 1. generatora zamiast wylaczac moda; jesli nie da sie dojsc nawet tam - dopiero wtedy stop.
+     */
+    private void travelStuck(Minecraft mc, LocalPlayer p) {
+        if (travelThen == TRAVEL_NEXT_GEN) {
+            p.displayClientMessage(Component.literal("[AreaDigger] Nie moge dojsc do generatora " + (curGen + 1)
+                + " (brak postepu przez 90 s) - wracam na punkt startu 1. generatora."), false);
+            forceVisit = false;
+            setGenerator(0);
+            beginTravel(homeX, homeZ, TRAVEL_HOME);
+        } else {
+            stop(mc, "Nie moge wrocic na punkt startu - stop.");
+        }
     }
 
     /** Czy blok jest "przechodni" (bez kolizji: powietrze, trawa, kwiaty itp.). */
@@ -990,12 +979,15 @@ public class Digger {
         return shape.isEmpty() || shape.max(Direction.Axis.Y) <= 0.5;
     }
 
-    /** 0 = droga wolna, 1 = przeszkoda tylko na wysokosci nog (da sie przeskoczyc), 2 = sciana (glowa lub nogi + glowa). */
+    /** 0 = droga wolna, 1 = przeszkoda do 1 bloku (da sie wskoczyc), 2 = sciana lub cos wyzszego niz 1 blok. */
     private int obstacleAt(Level level, double x, double y, double z) {
         BlockPos feet = BlockPos.containing(x, y + 0.05, z);
         if (!passable(level, feet.above())) return 2;
         if (passable(level, feet)) return 0;
-        return passable(level, feet.above(2)) ? 1 : 2; // do skoku potrzeba miejsca nad przeszkoda
+        // wyzsze niz 1 blok (plot, murek) nie da sie wskoczyc; do skoku potrzeba tez miejsca nad przeszkoda
+        double h = level.getBlockState(feet).getCollisionShape(level, feet).max(Direction.Axis.Y);
+        if (h > 1.0) return 2;
+        return passable(level, feet.above(2)) ? 1 : 2;
     }
 
     /** Najgorsza przeszkoda w kierunku (ux,uz) w odleglosci dist, sprawdzana na calej szerokosci postaci (3 punkty). */
@@ -1014,18 +1006,6 @@ public class Digger {
                 p.getY(), p.getZ() + uz * dist + lz * off));
         }
         return worst;
-    }
-
-    /** Wybiera strone omijania sciany: ta, gdzie najblizej jest wolne przejscie (przy remisie - ostatnio uzyta). */
-    private int pickDetourSide(Level level, LocalPlayer p, double ux, double uz) {
-        int first = lastDetour != 0 ? lastDetour : 1;
-        for (int l = 1; l <= 12; l++) {
-            for (int k = 0; k < 2; k++) {
-                int sign = k == 0 ? first : -first;
-                if (obstacleAhead(level, p, ux, uz, l * sign, 0.9) < 2) return sign;
-            }
-        }
-        return first;
     }
 
     // ------------------------------------------------------------------ faza 4 (powrot)

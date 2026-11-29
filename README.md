@@ -18,8 +18,8 @@ Mod kliencki, ktory kopie prostopadloscian np. 13x13x5. Dziala w fazach:
   Faza 7 - CZEKANIE (petla): czeka az obszar sie odnowi i zaczyna od fazy 0.
 WIELE GENERATOROW (max 5): /dig start 13 13 5 otwiera okno. Przyciskiem wybierasz liczbe generatorow (1-5); dla 2-5 pojawiaja sie
   pola na wspolrzedne "X Y Z" bloku, przed lewym rogiem generatora, na ktorym stoisz zaczynajac kopanie (jak "Block:" w F3; Y koryguje sie po dojsciu; generator 1 = tam, gdzie
-  stoisz przy /dig start). Po sprzataniu generatora mod idzie prosta linia (sciane na wysokosci nog i glowy obchodzi bokiem, przeszkode tylko na wysokosci nog przeskakuje; bez prawdziwego szukania drogi) na wspolrzedne
-  nastepnego i robi fazy 0-5 od nowa (te same wymiary i ten sam kierunek kopania). Po ostatnim wraca na pozycje startowa
+  stoisz przy /dig start). Po sprzataniu generatora mod idzie prosta linia, tam gdzie patrzy celownik (BEZ omijania przeszkod; tylko skacze na bloki, na ktore gracz moze wskoczyc: do 1 bloku wysokosci z wolnym miejscem nad nimi) na wspolrzedne
+  nastepnego i robi fazy 0-5 od nowa (te same wymiary i ten sam kierunek kopania). Jesli marsz do kolejnego generatora trwa ponad 90 s bez postepu (utknal), postac wraca na punkt startu 1. generatora zamiast wylaczac moda. Po ostatnim wraca na pozycje startowa
   pierwszego (faza 6), a w petli (faza 7) czeka na odnowienie generatora 1 i zaczyna caly proces od nowa. Wpisane wspolrzedne sa zapamietywane.
 POMIJANIE WYKOPANYCH GENERATOROW: po skonczeniu generatora mod liczy, ile % nastepnego jest puste (powietrze). Jesli wiecej niz skippct (domyslnie 50),
   generator jest pomijany i mod idzie do kolejnego. Gdy wszystkie pozostale sa pominiete: skipmode home = wraca na start, skipmode least = idzie (raz na cykl)
