@@ -21,6 +21,10 @@ WIELE GENERATOROW (max 5): /dig start 13 13 5 otwiera okno. Przyciskiem wybieras
   stoisz przy /dig start). Po sprzataniu generatora mod idzie prosta linia (sciane na wysokosci nog i glowy obchodzi bokiem, przeszkode tylko na wysokosci nog przeskakuje; bez prawdziwego szukania drogi) na wspolrzedne
   nastepnego i robi fazy 0-5 od nowa (te same wymiary i ten sam kierunek kopania). Po ostatnim wraca na pozycje startowa
   pierwszego (faza 6), a w petli (faza 7) czeka na odnowienie generatora 1 i zaczyna caly proces od nowa. Wpisane wspolrzedne sa zapamietywane.
+POMIJANIE WYKOPANYCH GENERATOROW: po skonczeniu generatora mod liczy, ile % nastepnego jest puste (powietrze). Jesli wiecej niz skippct (domyslnie 50),
+  generator jest pomijany i mod idzie do kolejnego. Gdy wszystkie pozostale sa pominiete: skipmode home = wraca na start, skipmode least = idzie (raz na cykl)
+  do tego, ktory ma najwiecej pelnych blokow. Z daleka procent jest liczony tylko, gdy chunki generatora sa zaladowane; inaczej sprawdza sie po dojsciu na miejsce.
+  /dig gens pokazuje aktualny % kazdego generatora, /dig skippct 50, /dig skipmode home|least.
 Dla wysokosci <= 2 nie ma gornych warstw - po fazie 2 od razu sprzatanie i powrot.
 Stale w Digger.java: PH0_PITCH (33), SWEEP_PITCH (16), ROW_STEP (2), REPEAT_STEP (1), MAX_SWEEP_REPEATS (6),
 AREA_AHEAD (1 = stoisz tuz PRZED obszarem; 0 = stoisz juz w pierwszym rzedzie).

@@ -50,7 +50,7 @@ public class SetupScreen extends Screen {
             final int idx = g - 2;
             EditBox box = new EditBox(this.font, cx - 100, y, 200, 20, Component.literal("Generator " + g));
             box.setMaxLength(60);
-            box.setHint(Component.literal("Generator " + g + ": X Y Z"));
+            box.setHint(Component.literal("Generator " + g + ": X Y Z (lub X Z)"));
             box.setValue(vals[idx]);
             box.setResponder(t -> vals[idx] = t);
             this.addRenderableWidget(box);
@@ -65,14 +65,22 @@ public class SetupScreen extends Screen {
 
     private void onStart() {
         List<BlockPos> extra = new ArrayList<>();
+        LocalPlayer pl = this.minecraft.player;
+        int curY = pl != null ? pl.blockPosition().getY() : 64;
         for (int g = 2; g <= count; g++) {
             String[] parts = vals[g - 2].trim().split("[ ,;]+");
             try {
-                if (parts.length != 3) throw new NumberFormatException();
-                extra.add(new BlockPos(Mth.floor(Double.parseDouble(parts[0])),
-                    Mth.floor(Double.parseDouble(parts[1])), Mth.floor(Double.parseDouble(parts[2]))));
+                if (parts.length == 3) { // X Y Z
+                    extra.add(new BlockPos(Mth.floor(Double.parseDouble(parts[0])),
+                        Mth.floor(Double.parseDouble(parts[1])), Mth.floor(Double.parseDouble(parts[2]))));
+                } else if (parts.length == 2) { // X Z - wysokosc zostanie ustalona po dojsciu na miejsce
+                    extra.add(new BlockPos(Mth.floor(Double.parseDouble(parts[0])), curY,
+                        Mth.floor(Double.parseDouble(parts[1]))));
+                } else {
+                    throw new NumberFormatException();
+                }
             } catch (NumberFormatException e) {
-                error = "Generator " + g + ": wpisz trzy liczby X Y Z (np. 100 64 -250)";
+                error = "Generator " + g + ": wpisz X Y Z albo samo X Z (np. 100 64 -250 lub -106 -105)";
                 return;
             }
         }

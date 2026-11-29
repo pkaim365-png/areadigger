@@ -18,6 +18,8 @@ public class Config {
     public boolean autoReplace = true;   // zamien kilof na lepszy z hotbara
     public boolean loop = true;          // po skonczeniu czekaj na odnowienie obszaru i kop od nowa
     public int loopPercent = 75;        // start nowego cyklu gdy tyle % obszaru znow jest wypelnione
+    public int skipPercent = 50;         // generator wykopany (puste bloki) w wiecej niz tyle % jest pomijany
+    public boolean skipFallbackLeast = false; // gdy wszystkie pozostale pominiete: false = wroc na start, true = idz do najmniej wykopanego
     public int genCount = 1;             // ile generatorow (1-5), zapamietane z okna ustawien
     public String[] genCoords = {"", "", "", ""}; // "X Y Z" startu generatorow 2-5
     public String[] timerCommands = {"", "", ""};
@@ -59,6 +61,7 @@ public class Config {
         if (genCoords == null || genCoords.length != 4) genCoords = new String[]{"", "", "", ""};
         for (int i = 0; i < 4; i++) if (genCoords[i] == null) genCoords[i] = "";
         if (genCount < 1 || genCount > 5) genCount = 1;
+        if (skipPercent < 0 || skipPercent > 100) skipPercent = 50;
         if (repairCommand == null) repairCommand = "/repair";
         if (repairMinutes <= 0) repairMinutes = 15;
         if (loopPercent < 1 || loopPercent > 100) loopPercent = 75;

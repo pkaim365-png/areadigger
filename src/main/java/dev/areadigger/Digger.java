@@ -72,6 +72,8 @@ public class Digger {
     private int curGen;
     private double travelX, travelZ;
     private int travelThen;
+    private boolean fallbackDone;   // w tym cyklu juz raz poszlismy do "najmniej wykopanego"
+    private boolean forceVisit;      // idziemy do generatora mimo przekroczenia progu (tryb "least") - bez ponownego pomijania
     private int detourSign;      // omijanie sciany: 0 = brak, +1 / -1 = strona
     private int lastDetour;      // ostatnio wybrana strona (preferowana przy kolejnym omijaniu)
     private int detourFlips;     // ile razy zmieniono strone omijania
@@ -147,6 +149,8 @@ public class Digger {
         homePitch = p.getXRot();
         homeState = 0;
         cycle = 1;
+        fallbackDone = false;
+        forceVisit = false;
         stands.clear();
         stands.add(p.blockPosition()); // generator 1: stoisz w LEWYM rogu, twarza w kierunku kopania
         if (extraStands != null) stands.addAll(extraStands);
@@ -759,18 +763,8 @@ public class Digger {
         BlockPos left = findLeftover(mc.level);
         if (left == null) {
             if (stands.size() > 1) {
-                if (curGen < stands.size() - 1) { // idziemy do nastepnego generatora
-                    p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1)
-                        + " gotowy - ide do generatora " + (curGen + 2) + "."), false);
-                    setGenerator(curGen + 1);
-                    Vec3 c = Vec3.atBottomCenterOf(standPos);
-                    beginTravel(c.x, c.z, TRAVEL_NEXT_GEN);
-                } else { // ostatni - wracamy na pozycje startowa pierwszego
-                    p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1)
-                        + " gotowy - wracam na pozycje startowa 1. generatora."), false);
-                    setGenerator(0);
-                    beginTravel(homeX, homeZ, TRAVEL_HOME);
-                }
+                p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1) + " gotowy."), false);
+                goToNextOrHome(mc, p);
                 return;
             }
             phase = PH_HOME; // wszystko wykopane - wracamy na miejsce startu
@@ -803,6 +797,85 @@ public class Digger {
     }
 
     // ------------------------------------------------------------------ marsz miedzy generatorami
+
+    /**
+     * Procent PUSTYCH blokow (powietrza) w calym generatorze i (dlugosc x szerokosc x wysokosc).
+     * -1 = nie wszystkie chunki generatora sa zaladowane (klient widzi tam wtedy samo powietrze) - brak danych.
+     */
+    private int emptyPercent(Level level, int i) {
+        BlockPos st = stands.get(i).relative(fwd, AREA_AHEAD);
+        long empty = 0;
+        long total = (long) length * width * height;
+        for (int a = 0; a < length; a++) {
+            for (int b = 0; b < width; b++) {
+                BlockPos col = st.relative(fwd, a).relative(right, b);
+                if (!level.hasChunkAt(col)) return -1;
+                for (int y = 0; y < height; y++) {
+                    if (level.getBlockState(col.above(y)).isAir()) empty++;
+                }
+            }
+        }
+        return (int) (empty * 100 / total);
+    }
+
+    /** Raport do /dig gens: ile % kazdego generatora jest puste. */
+    public List<String> generatorsReport(Minecraft mc) {
+        List<String> out = new ArrayList<>();
+        if (stands.isEmpty() || mc.level == null || fwd == null) {
+            out.add("Brak danych - najpierw uruchom /dig start.");
+            return out;
+        }
+        for (int i = 0; i < stands.size(); i++) {
+            int pct = emptyPercent(mc.level, i);
+            out.add("Generator " + (i + 1) + " (" + stands.get(i).toShortString() + "): "
+                + (pct < 0 ? "brak danych (chunki niezaladowane)" : pct + "% wykopane (puste bloki), " + (100 - pct) + "% pelne"));
+        }
+        return out;
+    }
+
+    /**
+     * Wybiera nastepny generator po biezacym: pierwszy, ktory nie jest wykopany w wiecej niz skipPercent % (albo ktorego
+     * nie da sie ocenic z daleka - wtedy sprawdzi sie po dojsciu). Gdy wszystkie pozostale sa pominiete: tryb "least" idzie
+     * (raz na cykl) do najmniej wykopanego, inaczej zwraca -1 = powrot na start.
+     */
+    private int pickNextGenerator(Level level, LocalPlayer p) {
+        forceVisit = false;
+        int least = -1;
+        int leastPct = 101;
+        for (int i = curGen + 1; i < stands.size(); i++) {
+            int pct = emptyPercent(level, i);
+            if (pct < 0 || pct <= cfg.skipPercent) return i;
+            p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (i + 1) + " jest wykopany w " + pct
+                + "% (prog " + cfg.skipPercent + "%) - pomijam."), false);
+            if (pct < leastPct) {
+                leastPct = pct;
+                least = i;
+            }
+        }
+        if (least >= 0 && cfg.skipFallbackLeast && !fallbackDone) {
+            fallbackDone = true;
+            forceVisit = true;
+            p.displayClientMessage(Component.literal("[AreaDigger] Wszystkie pozostale generatory sa mocno wykopane - ide do tego, "
+                + "ktory ma najwiecej pelnych blokow: generator " + (least + 1) + " (" + leastPct + "% wykopany)."), false);
+            return least;
+        }
+        return -1;
+    }
+
+    /** Po skonczeniu (lub pominieciu) generatora: idzie do nastepnego wybranego albo wraca na pozycje startowa. */
+    private void goToNextOrHome(Minecraft mc, LocalPlayer p) {
+        int next = pickNextGenerator(mc.level, p);
+        if (next >= 0) {
+            p.displayClientMessage(Component.literal("[AreaDigger] Ide do generatora " + (next + 1) + "."), false);
+            setGenerator(next);
+            Vec3 c = Vec3.atBottomCenterOf(standPos);
+            beginTravel(c.x, c.z, TRAVEL_NEXT_GEN);
+        } else {
+            p.displayClientMessage(Component.literal("[AreaDigger] Wracam na pozycje startowa 1. generatora."), false);
+            setGenerator(0);
+            beginTravel(homeX, homeZ, TRAVEL_HOME);
+        }
+    }
 
     private void beginTravel(double x, double z, int then) {
         phase = PH_TRAVEL;
@@ -838,6 +911,16 @@ public class Digger {
                 BlockPos real = p.blockPosition();
                 stands.set(curGen, new BlockPos(standPos.getX(), real.getY(), standPos.getZ()));
                 setGenerator(curGen);
+                if (!forceVisit) { // po dojsciu chunki sa juz zaladowane - dokladne sprawdzenie, czy generator nie jest wykopany
+                    int pct = emptyPercent(mc.level, curGen);
+                    if (pct > cfg.skipPercent) {
+                        p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1) + " jest wykopany w "
+                            + pct + "% (prog " + cfg.skipPercent + "%) - pomijam."), false);
+                        goToNextOrHome(mc, p);
+                        return;
+                    }
+                }
+                forceVisit = false;
                 resetCycleState(); // faza 0 nowego generatora (centrowanie robi sama faza 0)
                 p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1)
                     + "/" + stands.size() + " - start od fazy 0."), false);
@@ -856,12 +939,16 @@ public class Digger {
         Level level = mc.level;
         double ux = dx / dist;
         double uz = dz / dist;
-        int ahead = obstacleAhead(level, p, ux, uz, 0.0, 0.9);
+        // tuz przy celu (< 3 blokow) nie omijamy scian - cel moze stac przy wyzszych elementach (slupki, ogrodzenie),
+        // wiec tylko wchodzimy / wskakujemy prosto na niego
+        boolean near = dist < 3.0;
+        double spread = near ? 0.0 : 0.35;
+        int ahead = obstacleAhead(level, p, ux, uz, 0.0, 0.9, spread);
         double mx = dx;
         double mz = dz;
         if (detourSign != 0) {
-            if (ahead < 2) {
-                detourSign = 0; // droga przed nami wolna - wracamy na kurs
+            if (ahead < 2 || near) {
+                detourSign = 0; // droga przed nami wolna (albo jestesmy blisko celu) - wracamy na kurs
             } else {
                 double sx = -uz * detourSign;
                 double sz = ux * detourSign;
@@ -878,7 +965,7 @@ public class Digger {
                 mx = sx;
                 mz = sz;
             }
-        } else if (ahead == 2) {
+        } else if (ahead == 2 && !near) {
             detourSign = pickDetourSide(level, p, ux, uz);
             lastDetour = detourSign;
             mx = -uz * detourSign;
@@ -887,8 +974,9 @@ public class Digger {
         float heading = (float) (Mth.atan2(mz, mx) * 180.0 / Math.PI) - 90f;
         smoothLook(p, heading, 10f);
         double mlen = Math.sqrt(mx * mx + mz * mz);
-        int moveObst = obstacleAhead(level, p, mx / mlen, mz / mlen, 0.0, 0.9);
-        if (p.onGround() && (moveObst == 1 || p.horizontalCollision && moveObst < 2)) {
+        int moveObst = obstacleAhead(level, p, mx / mlen, mz / mlen, 0.0, 0.9, spread);
+        if (p.onGround() && (moveObst == 1 || p.horizontalCollision && (moveObst < 2 || near)
+            || near && moveObst > 0)) {
             mc.options.keyJump.setDown(true); // przeszkoda na wysokosci nog - przeskakujemy
         }
         moveToward(mc, p, mx, mz, detourSign == 0 && dist > 4.0 && p.getFoodData().getFoodLevel() > 6);
@@ -897,7 +985,9 @@ public class Digger {
 
     /** Czy blok jest "przechodni" (bez kolizji: powietrze, trawa, kwiaty itp.). */
     private boolean passable(Level level, BlockPos pos) {
-        return level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
+        var shape = level.getBlockState(pos).getCollisionShape(level, pos);
+        // puste albo niskie (do pol bloku: sniegowa warstwa, dywan, dolna plyta) - postac wchodzi na to sama
+        return shape.isEmpty() || shape.max(Direction.Axis.Y) <= 0.5;
     }
 
     /** 0 = droga wolna, 1 = przeszkoda tylko na wysokosci nog (da sie przeskoczyc), 2 = sciana (glowa lub nogi + glowa). */
@@ -910,11 +1000,16 @@ public class Digger {
 
     /** Najgorsza przeszkoda w kierunku (ux,uz) w odleglosci dist, sprawdzana na calej szerokosci postaci (3 punkty). */
     private int obstacleAhead(Level level, LocalPlayer p, double ux, double uz, double lateral, double dist) {
+        return obstacleAhead(level, p, ux, uz, lateral, dist, 0.35);
+    }
+
+    /** spread = odleglosc bocznych punktow od srodka (0 = sprawdza tylko srodek, np. tuz przy celu). */
+    private int obstacleAhead(Level level, LocalPlayer p, double ux, double uz, double lateral, double dist, double spread) {
         double lx = -uz;
         double lz = ux;
         int worst = 0;
         for (int i = -1; i <= 1; i++) {
-            double off = lateral + i * 0.35;
+            double off = lateral + i * spread;
             worst = Math.max(worst, obstacleAt(level, p.getX() + ux * dist + lx * off,
                 p.getY(), p.getZ() + uz * dist + lz * off));
         }
@@ -1021,6 +1116,8 @@ public class Digger {
     /** Zaczyna kolejny cykl: ta sama pozycja startowa, ten sam obszar, od fazy 0. */
     private void restart() {
         cycle++;
+        fallbackDone = false;
+        forceVisit = false;
         resetCycleState();
     }
 

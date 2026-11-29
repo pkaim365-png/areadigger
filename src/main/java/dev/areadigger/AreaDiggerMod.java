@@ -61,12 +61,42 @@ public class AreaDiggerMod implements ClientModInitializer {
                 say(ctx, "Auto Repair: " + onOff(cfg.autoRepair) + " komenda: " + cfg.repairCommand
                     + " co " + cfg.repairMinutes + " min");
                 say(ctx, "Auto Replace: " + onOff(cfg.autoReplace));
+                say(ctx, "Pomijanie generatorow: wykopany > " + cfg.skipPercent + "%; gdy wszystkie pominiete: "
+                    + (cfg.skipFallbackLeast ? "idz do najmniej wykopanego" : "wroc na start"));
                 say(ctx, "Petla: " + onOff(cfg.loop) + " (nowy cykl gdy >= " + cfg.loopPercent + "% obszaru wrocilo)");
                 for (int i = 0; i < 3; i++) {
                     String c = cfg.timerCommands[i];
                     say(ctx, "Timer " + (i + 1) + ": "
                         + ((c == null || c.isBlank()) ? "wylaczony" : c + " co " + cfg.timerMinutes[i] + " min"));
                 }
+                return 1;
+            }));
+
+            root.then(ClientCommandManager.literal("skippct")
+                .then(ClientCommandManager.argument("value", IntegerArgumentType.integer(0, 100)).executes(ctx -> {
+                    cfg.skipPercent = IntegerArgumentType.getInteger(ctx, "value");
+                    cfg.save();
+                    say(ctx, "Generator wykopany w wiecej niz " + cfg.skipPercent + "% (puste bloki) jest pomijany"
+                        + (cfg.skipPercent >= 100 ? " (100 = nigdy nie pomijaj)" : ""));
+                    return 1;
+                })));
+
+            root.then(ClientCommandManager.literal("skipmode")
+                .then(ClientCommandManager.literal("home").executes(ctx -> {
+                    cfg.skipFallbackLeast = false;
+                    cfg.save();
+                    say(ctx, "Gdy wszystkie pozostale generatory sa pominiete: wracam na pozycje startowa");
+                    return 1;
+                }))
+                .then(ClientCommandManager.literal("least").executes(ctx -> {
+                    cfg.skipFallbackLeast = true;
+                    cfg.save();
+                    say(ctx, "Gdy wszystkie pozostale generatory sa pominiete: ide do najmniej wykopanego");
+                    return 1;
+                })));
+
+            root.then(ClientCommandManager.literal("gens").executes(ctx -> {
+                for (String line : digger.generatorsReport(Minecraft.getInstance())) say(ctx, line);
                 return 1;
             }));
 
