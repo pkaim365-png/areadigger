@@ -77,6 +77,7 @@ public class Digger {
     private Direction lastSide;     // ostatnio wybrana strona obchodzenia
     private int detourFlips;        // ile razy zmieniono strone obchodzenia
     private int blockedTicks;       // ile ticków pchamy sie w przeszkode bez ruchu
+    private int arriveWait;         // ile ticków jestesmy przy celu, ale na zlej wysokosci (np. przed podestem)
     private double lastTx, lastTz;
     private static final int HOME_END = 0, HOME_NEXT = 1;
     private int homeThen;           // po powrocie na blok startowy: koniec / marsz do nastepnego generatora
@@ -909,6 +910,7 @@ public class Digger {
         detourGoal = null;
         detourFlips = 0;
         blockedTicks = 0;
+        arriveWait = 0;
         lastTx = tp == null ? 0 : tp.getX();
         lastTz = tp == null ? 0 : tp.getZ();
         curTarget = null;
@@ -937,14 +939,25 @@ public class Digger {
             return;
         }
         if (tickCounter % 20 == 0) {
-            p.displayClientMessage(Component.literal("Marsz [v18, kardynalnie, krotsza os pierwsza] do " + (int) Math.floor(travelX) + " "
+            p.displayClientMessage(Component.literal("Marsz [v20, dokladne koordy] do " + (int) Math.floor(travelX) + " "
                 + (int) Math.floor(travelZ) + ", jeszcze " + (int) dist + " blokow"), true);
         }
-        if (dist < 0.8 && (travelThen != TRAVEL_NEXT_GEN || p.onGround())) {
+        // marsz do generatora konczy sie dopiero, gdy stoimy DOKLADNIE na bloku o wspolrzednych X Y Z (z Y wlacznie);
+        // potem faza 0 centruje postac na srodku tego bloku. Przy samym powrocie na start wystarczy zblizenie.
+        boolean inColumn = travelThen == TRAVEL_NEXT_GEN && Math.abs(dx) <= 0.5 && Math.abs(dz) <= 0.5;
+        boolean arrived;
+        if (travelThen == TRAVEL_NEXT_GEN) {
+            arrived = p.onGround() && p.blockPosition().equals(standPos);
+            if (inColumn && p.onGround() && !arrived && ++arriveWait == 100) {
+                p.displayClientMessage(Component.literal("[AreaDigger] Stoje w kolumnie X Z generatora " + (curGen + 1)
+                    + ", ale na Y=" + p.blockPosition().getY() + ", a w oknie jest Y=" + standPos.getY()
+                    + ". Sprawdz wspolrzedne (F3, linia 'Block:' - blok, w ktorym stoja stopy). Bez zgodnego Y nie zaczne kopania."), false);
+            }
+        } else {
+            arrived = dist < 0.8;
+        }
+        if (arrived) {
             if (travelThen == TRAVEL_NEXT_GEN) {
-                // X i Z z okna, a wysokosc Y bierzemy z miejsca, w ktorym faktycznie stoimy (odporne na pomylke o 1)
-                BlockPos real = p.blockPosition();
-                stands.set(curGen, new BlockPos(standPos.getX(), real.getY(), standPos.getZ()));
                 setGenerator(curGen);
                 if (!forceVisit) { // po dojsciu chunki sa juz zaladowane - dokladne sprawdzenie, czy generator nie jest wykopany
                     int pct = emptyPercent(mc.level, curGen);
@@ -958,7 +971,7 @@ public class Digger {
                 forceVisit = false;
                 resetCycleState(); // faza 0 nowego generatora (centrowanie robi sama faza 0)
                 p.displayClientMessage(Component.literal("[AreaDigger] Generator " + (curGen + 1)
-                    + "/" + stands.size() + " - start od fazy 0."), false);
+                    + "/" + stands.size() + " - jestem na bloku " + standPos.toShortString() + ", start od fazy 0 (centrowanie)."), false);
             } else {
                 phase = PH_HOME;
                 homeState = 1; // dokladne ustawienie na miejscu startu + kat patrzenia
@@ -1020,12 +1033,12 @@ public class Digger {
         }
 
         int ahead = obstacleAhead(level, p, moveDir.getStepX(), moveDir.getStepZ(), 0.0, 0.9, spread);
-        if (p.onGround() && (ahead == 1 || blocked && ahead < 2 || near && ahead > 0)) {
+        if (!inColumn && p.onGround() && (ahead == 1 || blocked && ahead < 2 || near && ahead > 0)) {
             mc.options.keyJump.setDown(true); // przeszkoda do przeskoczenia - skok
         }
         float yaw = moveDir.toYRot();
         smoothLook(p, yaw, 10f);
-        if (Math.abs(Mth.wrapDegrees(yaw - p.getYRot())) < 10f) { // idziemy dopiero, gdy glowa jest juz w tym kierunku
+        if (!inColumn && Math.abs(Mth.wrapDegrees(yaw - p.getYRot())) < 10f) { // idziemy dopiero, gdy glowa jest juz w tym kierunku
             moveToward(mc, p, moveDir.getStepX(), moveDir.getStepZ(),
                 detourSide == null && dist > 4.0 && p.getFoodData().getFoodLevel() > 6);
         }
