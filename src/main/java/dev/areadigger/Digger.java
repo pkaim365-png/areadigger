@@ -53,6 +53,8 @@ public class Digger {
     private static final int MAX_REPEATS = 2;
     /** Max ticków (20 = 1 s) dokopywania bloku pod celownikiem na koncu przejscia, zanim mod ruszy dalej. */
     private static final int FINISH_TICKS = 60;
+    /** Stala pauza na prawym koncu przejscia (20 ticków = 1 s): stoi nieruchomo i kopie, zeby ostatni blok na pewno znikl. */
+    private static final int RIGHT_END_WAIT_TICKS = 18;
 
     private static final int PH_ENTRY = 0, PH_SWEEP = 1, PH_CORNER = 2, PH_UPPER = 3,
         PH_CLEAN = 4, PH_HOME = 5, PH_WAIT = 6;
@@ -503,7 +505,8 @@ public class Digger {
                 }
                 // na samym koncu stoi nieruchomo i dokopuje to, co jeszcze jest pod celownikiem (digCrosshair
                 // zostalo wywolane wyzej w tym ticku) - dzieki temu ostatni blok w prawym rogu nie zostaje
-                if (finishTicks < FINISH_TICKS && crosshairOnBlock(mc, p)) {
+                if (finishTicks < RIGHT_END_WAIT_TICKS
+                    || (finishTicks < FINISH_TICKS && crosshairOnBlock(mc, p))) {
                     finishTicks++;
                     return;
                 }
