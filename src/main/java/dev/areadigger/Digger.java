@@ -77,6 +77,12 @@ public class Digger {
     private Direction lastSide;     // ostatnio wybrana strona obchodzenia
     private int detourFlips;        // ile razy zmieniono strone obchodzenia
     private int blockedTicks;       // ile ticków pchamy sie w przeszkode bez ruchu
+    private Direction curDir;         // kierunek, w ktorym postac aktualnie patrzy/idzie podczas marszu
+    private Direction turnTo;         // kierunek, w ktory sie wlasnie skreca
+    private int turnState;            // 0 = brak skretu, 1 = centrowanie na bloku przed skretem, 2 = obrot glowy
+    private int centerTicks;
+    private int centerStable;       // ile ticków z rzedu postac stoi nieruchomo na srodku (centerOn)
+    private double turnCX, turnCZ;  // srodek bloku, na ktorym centrujemy sie przed skretem
     private int arriveWait;         // ile ticków jestesmy przy celu, ale na zlej wysokosci (np. przed podestem)
     private double lastTx, lastTz;
     private static final int HOME_END = 0, HOME_NEXT = 1;
@@ -772,10 +778,10 @@ public class Digger {
         phase = PH_HOME;
         homeState = 0;
         homeThen = then;
-        if (curGen == 0) {
+        if (curGen == 0 && then == HOME_END) { // koncowy powrot: dokladnie tam, gdzie stala postac przy /dig start
             retX = homeX;
             retZ = homeZ;
-        } else {
+        } else { // przed marszem do kolejnego generatora: idealny srodek bloku startowego
             retX = standPos.getX() + 0.5;
             retZ = standPos.getZ() + 0.5;
         }
@@ -911,6 +917,10 @@ public class Digger {
         detourFlips = 0;
         blockedTicks = 0;
         arriveWait = 0;
+        curDir = null;
+        turnTo = null;
+        turnState = 0;
+        centerTicks = 0;
         lastTx = tp == null ? 0 : tp.getX();
         lastTz = tp == null ? 0 : tp.getZ();
         curTarget = null;
@@ -939,7 +949,7 @@ public class Digger {
             return;
         }
         if (tickCounter % 20 == 0) {
-            p.displayClientMessage(Component.literal("Marsz [v20, dokladne koordy] do " + (int) Math.floor(travelX) + " "
+            p.displayClientMessage(Component.literal("Marsz [v22, dokladne centrowanie] do " + (int) Math.floor(travelX) + " "
                 + (int) Math.floor(travelZ) + ", jeszcze " + (int) dist + " blokow"), true);
         }
         // marsz do generatora konczy sie dopiero, gdy stoimy DOKLADNIE na bloku o wspolrzednych X Y Z (z Y wlacznie);
@@ -1031,6 +1041,42 @@ public class Digger {
                 moveDir = detourSide;
             }
         }
+
+        // SKRET: najpierw IDEALNE centrowanie na srodku biezacego bloku (koncowka na shifcie, az postac stanie),
+        // potem plynny obrot glowy (zawsze 90/180/270 stopni), dopiero potem dalszy marsz
+        if (curDir == null) { // start marszu z bloku startowego (juz wycentrowani): najpierw ustaw glowe w kierunku marszu
+            curDir = moveDir;
+            turnTo = moveDir;
+            turnState = 2;
+        }
+        if (turnState == 0 && moveDir != curDir) {
+            turnState = 1;
+            turnTo = moveDir;
+            centerTicks = 0;
+            centerStable = 0;
+            turnCX = Math.floor(p.getX()) + 0.5; // srodek bloku, na ktorym stoimy w chwili skretu
+            turnCZ = Math.floor(p.getZ()) + 0.5;
+        }
+        if (turnState == 1) {
+            smoothLook(p, curDir.toYRot(), 10f); // w czasie centrowania nadal patrzymy w stary kierunek
+            if (centerOn(mc, p, turnCX, turnCZ) || ++centerTicks > 300) {
+                turnState = 2;
+                centerStable = 0;
+            } else {
+                return;
+            }
+        }
+        if (turnState == 2) {
+            float ty = turnTo.toYRot();
+            smoothLook(p, ty, 10f);
+            if (Math.abs(Mth.wrapDegrees(ty - p.getYRot())) < 3f) {
+                curDir = turnTo;
+                turnState = 0;
+            } else {
+                return; // jeszcze sie obracamy
+            }
+        }
+        moveDir = curDir;
 
         int ahead = obstacleAhead(level, p, moveDir.getStepX(), moveDir.getStepZ(), 0.0, 0.9, spread);
         if (!inColumn && p.onGround() && (ahead == 1 || blocked && ahead < 2 || near && ahead > 0)) {
@@ -1139,6 +1185,18 @@ public class Digger {
             p.displayClientMessage(Component.literal("Powrot na miejsce startu..."), true);
         }
         checkProgress(mc, 700000 + homeState);
+        if (homeState == 1 && homeThen == HOME_NEXT) {
+            // przed marszem do kolejnego generatora: IDEALNE wycentrowanie na srodku bloku startowego
+            // (ostatnie centymetry na shifcie, czekamy az postac calkiem wyhamuje)
+            if (centerOn(mc, p, retX, retZ)) {
+                homeState = 2;
+                walkTicks = 0;
+                centerStable = 0;
+                return;
+            }
+            if (++walkTicks > 1200) stop(mc, "Nie moge wycentrowac sie na bloku startowym - stop.");
+            return;
+        }
         if (homeState < 2) {
             double tx;
             double tz;
@@ -1151,7 +1209,7 @@ public class Digger {
             } else {
                 tx = retX;
                 tz = retZ;
-                thr = homeThen == HOME_NEXT ? 0.25 : 0.06;
+                thr = 0.06;
             }
             double dx = tx - p.getX();
             double dz = tz - p.getZ();
@@ -1165,12 +1223,13 @@ public class Digger {
                 float heading = (float) (Mth.atan2(dz, dx) * 180.0 / Math.PI) - 90f;
                 smoothLook(p, heading, 10f);
             }
-            if (homeState == 1 && dist < 0.6 && homeThen == HOME_END) mc.options.keyShift.setDown(true);
+            if (homeState == 1 && dist < 0.6) mc.options.keyShift.setDown(true);
             moveToward(mc, p, dx, dz, homeState == 0 && dist > 3.0 && p.getFoodData().getFoodLevel() > 6);
             if (++walkTicks > 1200) stop(mc, "Nie moge wrocic na miejsce startu - stop.");
             return;
         }
-        if (homeThen == HOME_NEXT) { // jestesmy na bloku startowym - ruszamy do kolejnego generatora
+        if (homeThen == HOME_NEXT) { // wycentrowani na bloku startowym - chwila na wyhamowanie i ruszamy do kolejnego generatora
+            if (++walkTicks < 8) return;
             goToNextOrHome(mc, p);
             return;
         }
@@ -1315,6 +1374,29 @@ public class Digger {
         if (a < 0.4f) return d;
         float step = (a * 0.22f + 0.6f) * (0.85f + rnd.nextFloat() * 0.3f);
         return Math.copySign(Math.min(step, Math.min(a, 14f)), d);
+    }
+
+    /**
+     * Dokladne wycentrowanie na punkcie (cx, cz): jedzie z uwzglednieniem poslizgu (przewidywany punkt zatrzymania),
+     * ostatnie ~0.7 bloku na shifcie, i zwraca true dopiero gdy postac stoi na ziemi, jest ~5 cm od srodka
+     * i jest praktycznie nieruchoma przez 3 kolejne ticki (shift caly czas wcisniety).
+     */
+    private boolean centerOn(Minecraft mc, LocalPlayer p, double cx, double cz) {
+        double dx = cx - p.getX();
+        double dz = cz - p.getZ();
+        double dist = Math.sqrt(dx * dx + dz * dz);
+        Vec3 v = p.getDeltaMovement();
+        double speed = Math.sqrt(v.x * v.x + v.z * v.z);
+        if (dist < 0.7) mc.options.keyShift.setDown(true);
+        if (p.onGround() && dist < 0.05 && speed < 0.01) {
+            return ++centerStable >= 3;
+        }
+        centerStable = 0;
+        // tyle jeszcze przejedzie sam po puszczeniu klawisza (deltaMovement jest juz po tarciu: ~2.2 x)
+        double px = dx - v.x * 2.2;
+        double pz = dz - v.z * 2.2;
+        if (Math.sqrt(px * px + pz * pz) > 0.04) moveToward(mc, p, px, pz, false);
+        return false;
     }
 
     /** Naciska klawisze tak, zeby isc w kierunku (dx,dz) niezaleznie od tego, gdzie patrzy glowa. */
