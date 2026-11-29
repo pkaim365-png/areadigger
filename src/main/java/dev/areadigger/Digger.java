@@ -55,6 +55,8 @@ public class Digger {
     private static final int FINISH_TICKS = 60;
     /** Stala pauza na prawym koncu przejscia (20 ticków = 1 s): stoi nieruchomo i kopie, zeby ostatni blok na pewno znikl. */
     private static final int RIGHT_END_WAIT_TICKS = 18;
+    /** Max ticków (20 = 1 s) na dokopanie resztki bloku w prawym rogu przed marszem do przodu. */
+    private static final int CLEAN_TICKS = 100;
 
     private static final int PH_ENTRY = 0, PH_SWEEP = 1, PH_CORNER = 2, PH_UPPER = 3,
         PH_CLEAN = 4, PH_HOME = 5, PH_WAIT = 6;
@@ -76,6 +78,7 @@ public class Digger {
     private int cornerState;        // krok fazy 2: 0 marsz do rogu i centrowanie, 1 obrot glowy w gore
     private int rowA;               // rzad (0 = przednia krawedz), na ktorym stoi postac w fazie 1
     private int advanceTo;          // rzad, do ktorego idziemy w kroku 4 fazy 1
+    private int cleanTicks;         // ile ticków dokopuje resztke bloku w prawym rogu
     private int finishTicks;        // ile ticków dokancza blok pod celownikiem na koncu przejscia
     private int sweepRepeat;        // ile razy powtorzono pare przejsc na tym rzedzie
     private int wpIdx, pass;
@@ -154,6 +157,7 @@ public class Digger {
         advanceTo = 0;
         sweepRepeat = 0;
         finishTicks = 0;
+        cleanTicks = 0;
         wpIdx = 0;
         pass = 0;
         wps = null;
@@ -406,6 +410,7 @@ public class Digger {
         walkTicks = 0;
         settleTicks = 0;
         finishTicks = 0;
+        cleanTicks = 0;
         progressTicks = 0;
         lastKey = -1;
     }
@@ -507,7 +512,23 @@ public class Digger {
                 // zostalo wywolane wyzej w tym ticku) - dzieki temu ostatni blok w prawym rogu nie zostaje
                 if (finishTicks < RIGHT_END_WAIT_TICKS
                     || (finishTicks < FINISH_TICKS && crosshairOnBlock(mc, p))) {
+                    // stoi dalej pod katem 0.1 / 23.9 (glowa jeszcze NIE jest prostowana - to robi dopiero krok 0)
+                    float wy = fwdYaw + BACK_YAW_OFFSET;
+                    p.setYRot(p.getYRot() + Mth.wrapDegrees(wy - p.getYRot()));
+                    p.setXRot(BACK_PITCH);
+                    p.displayClientMessage(Component.literal("Prawy koniec: kopie pod katem " + BACK_YAW_OFFSET
+                        + " / " + BACK_PITCH + " (" + finishTicks + "/" + RIGHT_END_WAIT_TICKS + ")"), true);
                     finishTicks++;
+                    return;
+                }
+                // jesli w prawym rogu (ostatnie kolumny, nogi/glowa, najblizsze rzedy) dalej cos stoi - kopie to
+                // celowo, obracajac glowe w strone bloku (kat patrzenia wraca przy marszu / w kroku 0)
+                BlockPos leftover = leftoverNearRightEnd(level, p);
+                if (leftover != null && cleanTicks < CLEAN_TICKS) {
+                    cleanTicks++;
+                    p.displayClientMessage(Component.literal("Prawy koniec: dokopuje resztke przy "
+                        + leftover.toShortString()), true);
+                    mine(mc, p, leftover, false);
                     return;
                 }
                 // koniec pary przejsc (lewo + prawo) na tym rzedzie
@@ -1162,6 +1183,28 @@ public class Digger {
         if (!selectTool(mc, p, hs)) return;
         mc.gameMode.continueDestroyBlock(hp, hit.getDirection());
         p.swing(InteractionHand.MAIN_HAND);
+    }
+
+    /** Najblizszy niepusty blok (nogi/glowa) w 3 ostatnich kolumnach i rzedach rowA..rowA+ADVANCE_BLOCKS, w zasiegu reki. */
+    private BlockPos leftoverNearRightEnd(Level level, LocalPlayer p) {
+        Vec3 eye = p.getEyePosition();
+        int low = Math.min(2, height);
+        BlockPos best = null;
+        double bd = 4.3 * 4.3;
+        for (int a = rowA; a <= Math.min(length - 1, rowA + ADVANCE_BLOCKS); a++) {
+            for (int b = Math.max(0, width - 3); b < width; b++) {
+                for (int y = 0; y < low; y++) {
+                    BlockPos bp = areaCell(a, b).above(y);
+                    if (level.getBlockState(bp).isAir()) continue;
+                    double d = Vec3.atCenterOf(bp).distanceToSqr(eye);
+                    if (d < bd) {
+                        bd = d;
+                        best = bp;
+                    }
+                }
+            }
+        }
+        return best;
     }
 
     /** Czy pod celownikiem (zasieg 4.5) jest jeszcze niepusty blok z kopanego obszaru. */
