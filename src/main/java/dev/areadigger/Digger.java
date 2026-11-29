@@ -32,7 +32,7 @@ import java.util.List;
  *                     wzdluz przedniej krawedzi (rzad 0) na cala szerokosc.
  *  1 DOLNE WARSTWY  - (glowa i nogi) dla kazdego rzedu "stanowiska": wycentrowanie na srodku bloku w prawym rogu
  *                     i patrzenie idealnie przed siebie -> przejscie w LEWO (kopie blok pod celownikiem, bez
- *                     zatrzymywania) -> na lewym koncu obrot na kat (yaw +0.1 / pitch 24.7) -> przejscie w PRAWO ->
+ *                     zatrzymywania) -> na lewym koncu obrot na kat (yaw +0.1 / pitch 23.9) -> przejscie w PRAWO ->
  *                     marsz 4 bloki do przodu (na 4. bloku znowu centrowanie + patrzenie prosto) -> to samo od nowa.
  *                     Stanowiska: 0, 4, 8, ... a ostatnie ograniczone do konca obszaru (np. dlugosc 13: 0, 4, 8).
  *                     Gdy na poziomie glowy i nog nie ma juz zadnych blokow w calym obszarze -> faza 2.
@@ -46,7 +46,7 @@ import java.util.List;
 public class Digger {
     /** Kat patrzenia podczas przejscia w prawo (z F3): yaw wzgledem kierunku kopania i pitch (w dol = plus). */
     private static final float BACK_YAW_OFFSET = 0.1f;
-    private static final float BACK_PITCH = 24.7f;
+    private static final float BACK_PITCH = 23.9f;
     /** O ile rzedow do przodu przesuwa sie stanowisko po kazdej parze przejsc (lewo + prawo). */
     private static final int ADVANCE_BLOCKS = 4;
     /** Ile razy powtorzyc pare przejsc na tym samym stanowisku, gdy po niej nadal sa bloki w zasiegu. */
@@ -463,7 +463,7 @@ public class Digger {
                 return;
             }
             case 2: {
-                // na lewym koncu: plynnie ustawia kat patrzenia (yaw 0.1 / pitch 24.7 wzgledem kierunku kopania)
+                // na lewym koncu: plynnie ustawia kat patrzenia (yaw 0.1 / pitch 23.9 wzgledem kierunku kopania)
                 float wantYaw = fwdYaw + BACK_YAW_OFFSET;
                 lookYaw = wantYaw;
                 checkProgress(mc, 512000 + rowA);
@@ -500,6 +500,8 @@ public class Digger {
                 }
                 if (blocksInFront(level, p) > 0 && sweepRepeat < MAX_REPEATS) {
                     sweepRepeat++; // cos jeszcze zostalo w zasiegu - jeszcze raz lewo/prawo na tym samym rzedzie
+                    p.displayClientMessage(Component.literal("[AreaDigger] Rzad " + rowA
+                        + ": w zasiegu nadal sa bloki - powtarzam lewo/prawo (" + sweepRepeat + "/" + MAX_REPEATS + ")."), false);
                     sweepNext(0);
                     return;
                 }
@@ -513,25 +515,45 @@ public class Digger {
                 return;
             }
             default: {
-                // marsz do przodu (kat nieruchomy), po drodze kopie to, co pod celownikiem
+                // marsz do przodu: idzie do rzedu advanceTo; jesli w komorce tuz przed nim stoi blok (nogi/glowa),
+                // zatrzymuje sie i go wykopuje (obracajac glowe w jego strone), a dopiero potem idzie dalej
                 lookYaw = fwdYaw + BACK_YAW_OFFSET;
                 double s = sCoord(p);
                 double t = tCoord(p);
-                checkProgress(mc, 514000 + advanceTo * 10 + (int) Math.floor(s));
+                checkProgress(mc, 514000 + advanceTo * 10 + (int) Math.floor(s * 2));
                 if (tickCounter % 20 == 0) {
-                    p.displayClientMessage(Component.literal("Marsz do przodu: rzad " + rowA + " -> " + advanceTo), true);
+                    p.displayClientMessage(Component.literal("Marsz do przodu: rzad " + rowA + " -> " + advanceTo
+                        + " (jestem na " + String.format("%.1f", s) + ")"), true);
                 }
-                digCrosshair(mc, p);
-                if (!active) return;
                 if (s >= advanceTo - 0.45) { // prawie na miejscu - dokladne wycentrowanie robi krok 0
                     rowA = advanceTo;
                     sweepNext(0);
                     return;
                 }
+                int curA = (int) Math.floor(s + 0.5);
+                int curB = Mth.clamp((int) Math.floor(t + 0.5), 0, width - 1);
+                BlockPos blocker = null;
+                if (curA + 1 < length) {
+                    int low = Math.min(2, height);
+                    for (int y = 0; y < low && blocker == null; y++) {
+                        BlockPos bp = areaCell(curA + 1, curB).above(y);
+                        if (!level.getBlockState(bp).isAir()) blocker = bp;
+                    }
+                }
+                if (++walkTicks > 1200) {
+                    stop(mc, "Utknal podczas marszu do przodu - stop.");
+                    return;
+                }
+                if (blocker != null) {
+                    mine(mc, p, blocker, false); // stoimy i kopiemy to, co blokuje droge
+                    return;
+                }
+                smoothLook(p, fwdYaw + BACK_YAW_OFFSET, BACK_PITCH);
+                digCrosshair(mc, p);
+                if (!active) return;
                 double lat = Mth.clamp((width - 1 - t) * 2.0, -0.6, 0.6); // trzymaj sie prawej kolumny
                 moveToward(mc, p, fwd.getStepX() + right.getStepX() * lat,
                     fwd.getStepZ() + right.getStepZ() * lat, false);
-                if (++walkTicks > 600) stop(mc, "Utknal podczas marszu do przodu - stop.");
             }
         }
     }
