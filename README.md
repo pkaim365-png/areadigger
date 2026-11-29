@@ -4,7 +4,7 @@ Mod kliencki, ktory kopie prostopadloscian np. 25x25x5. Dziala w fazach:
   Faza 0 - WEJSCIE: kopie komorke w lewym rogu, wchodzi do niej, plynnie skreca glowe w prawo i kopie pasek 1x2 wzdluz przedniej krawedzi.
   Faza 1 - DOLNE WARSTWY (poziom nog i glowy), na kazdym "stanowisku":
            wycentrowanie na srodku bloku w prawym rogu + patrzenie idealnie przed siebie -> przejscie w LEWO (kopie blok pod celownikiem)
-           -> na lewym koncu obrot na kat (yaw +0.1 / pitch 24.7) -> przejscie w PRAWO
+           -> na lewym koncu obrot na kat (yaw +0.1 / pitch 23.9) -> przejscie w PRAWO
            -> marsz 4 bloki do przodu (na 4. bloku znowu centrowanie + patrzenie prosto) -> to samo od nowa.
            Stanowiska to rzedy 0, 4, 8, ... a ostatnie jest ograniczone do konca obszaru (np. dla 13x13x5: 0, 4, 8 = wykopane 4, 8, 13 rzedow).
            Gdy po parze przejsc w zasiegu nadal sa bloki, para jest powtarzana (max 2 razy), potem mod i tak idzie dalej.
@@ -49,7 +49,7 @@ Ustawienia (zapisuja sie same w config/areadigger.json):
   /dig repairdelay 15          co ile minut wysylac komende naprawy
   /dig repairpct 20            prog wytrzymalosci w % (dla Auto Replace)
   /dig loop true|false         petla (domyslnie WLACZONA): po skonczeniu wraca, czeka az obszar sie odnowi i kopie od nowa
-  /dig looppct 100             nowy cykl startuje gdy tyle % obszaru znow jest wypelnione (domyslnie 100)
+  /dig looppct 75              nowy cykl startuje gdy tyle % obszaru znow jest wypelnione (domyslnie 75)
   /dig replace true|false      Auto Replace (zamiana kilofa na lepszy z hotbara)
   /dig timer 1 5 /sell all     timer 1: komenda co 5 minut
   /dig timer 1 off             wylacz timer (sa 3 timery)

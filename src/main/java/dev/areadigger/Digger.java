@@ -51,6 +51,8 @@ public class Digger {
     private static final int ADVANCE_BLOCKS = 4;
     /** Ile razy powtorzyc pare przejsc na tym samym stanowisku, gdy po niej nadal sa bloki w zasiegu. */
     private static final int MAX_REPEATS = 2;
+    /** Max ticków (20 = 1 s) dokopywania bloku pod celownikiem na koncu przejscia, zanim mod ruszy dalej. */
+    private static final int FINISH_TICKS = 60;
 
     private static final int PH_ENTRY = 0, PH_SWEEP = 1, PH_CORNER = 2, PH_UPPER = 3,
         PH_CLEAN = 4, PH_HOME = 5, PH_WAIT = 6;
@@ -72,6 +74,7 @@ public class Digger {
     private int cornerState;        // krok fazy 2: 0 marsz do rogu i centrowanie, 1 obrot glowy w gore
     private int rowA;               // rzad (0 = przednia krawedz), na ktorym stoi postac w fazie 1
     private int advanceTo;          // rzad, do ktorego idziemy w kroku 4 fazy 1
+    private int finishTicks;        // ile ticków dokancza blok pod celownikiem na koncu przejscia
     private int sweepRepeat;        // ile razy powtorzono pare przejsc na tym rzedzie
     private int wpIdx, pass;
     private int[][] wps;
@@ -148,6 +151,7 @@ public class Digger {
         rowA = 0;
         advanceTo = 0;
         sweepRepeat = 0;
+        finishTicks = 0;
         wpIdx = 0;
         pass = 0;
         wps = null;
@@ -399,6 +403,7 @@ public class Digger {
         sweepState = state;
         walkTicks = 0;
         settleTicks = 0;
+        finishTicks = 0;
         progressTicks = 0;
         lastKey = -1;
     }
@@ -451,6 +456,10 @@ public class Digger {
                 digCrosshair(mc, p);
                 if (!active) return; // digCrosshair moglo zatrzymac moda
                 if (approachT(mc, p, 0.0)) { // zatrzymanie dokladnie na srodku ostatniego bloku po lewej
+                    if (finishTicks < FINISH_TICKS && crosshairOnBlock(mc, p)) { // dokop to, co jeszcze pod celownikiem
+                        finishTicks++;
+                        return;
+                    }
                     passes++;
                     if (lowerLayersClear(level)) {
                         startCorner(mc, p);
@@ -490,6 +499,12 @@ public class Digger {
                 if (!active) return;
                 if (!approachT(mc, p, tgt)) {
                     if (++walkTicks > 800) stop(mc, "Utknal podczas przejscia w prawo - stop.");
+                    return;
+                }
+                // na samym koncu stoi nieruchomo i dokopuje to, co jeszcze jest pod celownikiem (digCrosshair
+                // zostalo wywolane wyzej w tym ticku) - dzieki temu ostatni blok w prawym rogu nie zostaje
+                if (finishTicks < FINISH_TICKS && crosshairOnBlock(mc, p)) {
+                    finishTicks++;
                     return;
                 }
                 // koniec pary przejsc (lewo + prawo) na tym rzedzie
@@ -854,6 +869,19 @@ public class Digger {
 
     // ------------------------------------------------------------------ faza 5 (czekanie na odnowienie)
 
+    /** Ile % obszaru jest znow wypelnione (niepuste bloki). */
+    private int filledPercent(Level level) {
+        long cnt = 0;
+        for (int y = 0; y < height; y++) {
+            for (int a = 0; a < length; a++) {
+                for (int b = 0; b < width; b++) {
+                    if (!level.getBlockState(areaCell(a, b).above(y)).isAir()) cnt++;
+                }
+            }
+        }
+        return (int) (cnt * 100 / ((long) length * width * height));
+    }
+
     private boolean regrown(Level level) {
         long total = (long) length * width * height;
         long need = Math.max(1, total * cfg.loopPercent / 100);
@@ -882,7 +910,13 @@ public class Digger {
             restart();
             return;
         }
-        p.displayClientMessage(Component.literal("Czekam na odnowienie obszaru... (cykl " + cycle + " gotowy)"), true);
+        p.displayClientMessage(Component.literal("Czekam na odnowienie obszaru: " + filledPercent(mc.level)
+            + "% wypelnione, wymagane " + cfg.loopPercent + "% (cykl " + cycle + " gotowy)"), true);
+        if (tickCounter % 600 == 0) { // co 30 s wiadomosc na czacie, zeby bylo widac dlaczego stoi
+            p.displayClientMessage(Component.literal("[AreaDigger] Nadal czekam: obszar wypelniony w "
+                + filledPercent(mc.level) + "%, a start nastapi przy " + cfg.loopPercent
+                + "%. Jesli to sie nie zmienia, obniz prog: /dig looppct 90"), false);
+        }
     }
 
     // ------------------------------------------------------------------ kopanie
@@ -1127,6 +1161,20 @@ public class Digger {
         p.swing(InteractionHand.MAIN_HAND);
     }
 
+    /** Czy pod celownikiem (zasieg 4.5) jest jeszcze niepusty blok z kopanego obszaru. */
+    private boolean crosshairOnBlock(Minecraft mc, LocalPlayer p) {
+        Level level = mc.level;
+        Vec3 eye = p.getEyePosition();
+        float pr = sentPitch * ((float) Math.PI / 180F);
+        float yr = -sentYaw * ((float) Math.PI / 180F);
+        Vec3 look = new Vec3(Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr));
+        Vec3 end = eye.add(look.x * 4.5, look.y * 4.5, look.z * 4.5);
+        BlockHitResult hit = level.clip(new ClipContext(eye, end,
+            ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, p));
+        return hit != null && hit.getType() == HitResult.Type.BLOCK && inArea(hit.getBlockPos())
+            && !level.getBlockState(hit.getBlockPos()).isAir();
+    }
+
     /** Czy blok nalezy do kopanego prostopadloscianu. */
     private boolean inArea(BlockPos b) {
         int dx = b.getX() - start.getX();
@@ -1196,7 +1244,13 @@ public class Digger {
         }
 
         if (!usable(cs)) {
-            if (cfg.autoRepair) return false; // czekamy na naprawe
+            if (cfg.autoRepair) { // czekamy na naprawe
+                if (tickCounter % 40 == 0) {
+                    p.displayClientMessage(Component.literal("Narzedzie prawie zepsute - czekam na naprawe ("
+                        + cfg.repairCommand + ")"), true);
+                }
+                return false;
+            }
             stop(mc, "Narzedzie prawie zepsute - stop (wlacz /dig repair true lub wymien kilof).");
             return false;
         }

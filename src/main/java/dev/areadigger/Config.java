@@ -17,7 +17,7 @@ public class Config {
     public int repairMinutes = 15;       // co ile minut wysylac komende naprawy
     public boolean autoReplace = true;   // zamien kilof na lepszy z hotbara
     public boolean loop = true;          // po skonczeniu czekaj na odnowienie obszaru i kop od nowa
-    public int loopPercent = 100;       // start nowego cyklu gdy tyle % obszaru znow jest wypelnione
+    public int loopPercent = 75;        // start nowego cyklu gdy tyle % obszaru znow jest wypelnione
     public String[] timerCommands = {"", "", ""};
     public int[] timerMinutes = {1, 1, 1};
 
@@ -56,6 +56,6 @@ public class Config {
         if (timerMinutes == null || timerMinutes.length != 3) timerMinutes = new int[]{1, 1, 1};
         if (repairCommand == null) repairCommand = "/repair";
         if (repairMinutes <= 0) repairMinutes = 15;
-        if (loopPercent < 1 || loopPercent > 100) loopPercent = 100;
+        if (loopPercent < 1 || loopPercent > 100) loopPercent = 75;
     }
 }
