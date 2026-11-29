@@ -1,21 +1,29 @@
 # AreaDigger (Fabric 1.21.11)
 
-Mod kliencki, ktory kopie prostopadloscian np. 25x25x5. Dziala w fazach:
-  Faza 0 - WEJSCIE: kopie komorke w lewym rogu, wchodzi do niej, plynnie skreca glowe w prawo i kopie pasek 1x2 wzdluz przedniej krawedzi.
-  Faza 1 - DOLNE WARSTWY (poziom nog i glowy), na kazdym "stanowisku":
-           wycentrowanie na srodku bloku w prawym rogu + patrzenie idealnie przed siebie -> przejscie w LEWO (kopie blok pod celownikiem)
-           -> na lewym koncu obrot na kat (yaw +0.1 / pitch 23.9) -> przejscie w PRAWO
-           -> marsz 4 bloki do przodu (na 4. bloku znowu centrowanie + patrzenie prosto) -> to samo od nowa.
-           Stanowiska to rzedy 0, 4, 8, ... a ostatnie jest ograniczone do konca obszaru (np. dla 13x13x5: 0, 4, 8 = wykopane 4, 8, 13 rzedow).
-           Gdy po parze przejsc w zasiegu nadal sa bloki, para jest powtarzana (max 2 razy), potem mod i tak idzie dalej.
-  Faza 2 - DALEKI ROG: gdy w CALYM obszarze na poziomie nog i glowy nie ma juz blokow (sprawdzane po kazdym przejsciu),
-           mod idzie do dalekiego prawego rogu, centruje sie na srodku bloku i plynnie patrzy idealnie w gore.
-  Faza 3 - GORNE WARSTWY: glowa zablokowana prosto w gore, postac chodzi wezykiem po calym obszarze i kopie tylko bloki nad soba.
-  Faza 4 - SPRZATANIE: jesli gdzies zostal blok (np. spadl zwir), mod idzie i go kopie.
-  Faza 5 - POWROT: postac wraca w miejsce, z ktorego zaczela.
-  Faza 6 - CZEKANIE (petla): czeka az obszar sie odnowi i zaczyna od fazy 0.
-Dla wysokosci <= 2 nie ma gornych warstw - po fazie 1 od razu sprzatanie i powrot.
-Stale do ustawienia w Digger.java: ADVANCE_BLOCKS (4) - o ile rzedow przesuwa sie stanowisko, MAX_REPEATS (2) - ile razy powtorzyc pare przejsc.
+Mod kliencki, ktory kopie prostopadloscian np. 13x13x5. Dziala w fazach:
+  Faza 0 - USTAWIENIE: postac centruje sie na srodku bloku, na ktorym stoi, plynnie ustawia kat patrzenia
+           yaw = kierunek kopania (np. 90.0 przy patrzeniu na zachod) / pitch 33.0 i idzie w PRAWO do ostatniej kolumny
+           obszaru, kopiac blok pod celownikiem.
+  Faza 1 - PIERWSZY RZAD: 1 blok do przodu, centrowanie na srodku bloku, kat yaw = kierunek kopania / pitch 16.0,
+           przejscie w LEWO do kolumny 0 z kopaniem pod celownikiem. Na koncu staje i dokopuje.
+  Faza 2 - KOLEJNE RZEDY: w kolko: 2 bloki do przodu, centrowanie, ten sam kat (pitch 16.0), przejscie w druga strone
+           (prawo, lewo, prawo...) z kopaniem. PO KAZDYM PRZEJSCIU sprawdza, czy w calym obszarze na poziomie nog i glowy
+           nie ma juz blokow - jesli nie ma, od razu faza 3. Po dojsciu na ostatni rzad, jesli cos zostalo, powtarza
+           przelot z powrotem (co 1 rzad), potem znowu do przodu itd. (max MAX_SWEEP_REPEATS = 6 powtorzen, potem
+           mod i tak idzie dalej, a sprzatanie dokopie reszte).
+  Faza 3 - DALEKI ROG: idzie do dalekiego prawego rogu, centruje sie na srodku bloku i plynnie patrzy idealnie w gore.
+  Faza 4 - GORNE WARSTWY: glowa zablokowana prosto w gore, postac chodzi wezykiem po calym obszarze i kopie tylko bloki nad soba.
+  Faza 5 - SPRZATANIE: jesli gdzies zostal blok (np. spadl zwir), mod idzie i go kopie.
+  Faza 6 - POWROT: postac wraca w miejsce, z ktorego zaczela.
+  Faza 7 - CZEKANIE (petla): czeka az obszar sie odnowi i zaczyna od fazy 0.
+WIELE GENERATOROW (max 5): /dig start 13 13 5 otwiera okno. Przyciskiem wybierasz liczbe generatorow (1-5); dla 2-5 pojawiaja sie
+  pola na wspolrzedne "X Y Z" bloku, przed lewym rogiem generatora, na ktorym stoisz zaczynajac kopanie (jak "Block:" w F3; Y koryguje sie po dojsciu; generator 1 = tam, gdzie
+  stoisz przy /dig start). Po sprzataniu generatora mod idzie prosta linia (sciane na wysokosci nog i glowy obchodzi bokiem, przeszkode tylko na wysokosci nog przeskakuje; bez prawdziwego szukania drogi) na wspolrzedne
+  nastepnego i robi fazy 0-5 od nowa (te same wymiary i ten sam kierunek kopania). Po ostatnim wraca na pozycje startowa
+  pierwszego (faza 6), a w petli (faza 7) czeka na odnowienie generatora 1 i zaczyna caly proces od nowa. Wpisane wspolrzedne sa zapamietywane.
+Dla wysokosci <= 2 nie ma gornych warstw - po fazie 2 od razu sprzatanie i powrot.
+Stale w Digger.java: PH0_PITCH (33), SWEEP_PITCH (16), ROW_STEP (2), REPEAT_STEP (1), MAX_SWEEP_REPEATS (6),
+AREA_AHEAD (1 = stoisz tuz PRZED obszarem; 0 = stoisz juz w pierwszym rzedzie).
 
 ## Budowanie JAR-a
 ### Sposob A - lokalnie (Windows)
@@ -33,8 +41,8 @@ Minecraft 1.21.11 + Fabric Loader + Fabric API (1.21.11). JAR wrzuc do .minecraf
 
 ## Uzycie
 Praca w tle: mod dziala tez, gdy okno Minecrafta jest w tle (przelaczone na inne okno). W grze wylacz pauze po utracie fokusu: F3+P (inaczej w grze jednoosobowej swiat sie zatrzyma).
-Stan JEDEN BLOK PRZED lewym rogiem obszaru, twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec). Dalej mod robi wszystko sam (fazy 0-6 powyzej):
-  /dig start 25 25 5     dlugosc (przed siebie) x szerokosc (w prawo) x wysokosc (w gore, max 6)
+Stan w LEWYM rogu obszaru (domyslnie jeden blok przed nim), twarza w kierunku kopania (podloga pod toba i pod obszarem ma istniec). Dalej mod robi wszystko sam (fazy 0-7 powyzej):
+  /dig start 13 13 5     dlugosc (przed siebie) x szerokosc (w prawo) x wysokosc (w gore, max 6)
   /dig start             to samo co 25 25 5
   /dig stop              stop
   (po skonczeniu kopania postac sama wraca w miejsce, z ktorego zaczela)

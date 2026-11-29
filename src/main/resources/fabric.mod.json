@@ -3,7 +3,7 @@
 	"id": "areadigger",
 	"version": "${version}",
 	"name": "AreaDigger",
-	"description": "Kopie prostopadloscian (np. 25x25x5): najpierw 2 dolne warstwy, potem reszta patrzac w gore.",
+	"description": "Kopie prostopadloscian (np. 25x25x5) w fazach: marsz w prawo, rzad w lewo, potem co 2 rzedy na zmiane.",
 	"license": "CC0-1.0",
 	"environment": "client",
 	"entrypoints": {

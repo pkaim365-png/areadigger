@@ -18,12 +18,20 @@ import java.util.function.Consumer;
 public class AreaDiggerMod implements ClientModInitializer {
     private static Config cfg;
     private static Digger digger;
+    private static Runnable pendingOpen; // okno otwierane dopiero, gdy zamknie sie czat po wpisaniu komendy
 
     @Override
     public void onInitializeClient() {
         cfg = Config.load();
         digger = new Digger(cfg);
         ClientTickEvents.END_CLIENT_TICK.register(digger::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            if (pendingOpen != null && mc.screen == null) {
+                Runnable r = pendingOpen;
+                pendingOpen = null;
+                r.run();
+            }
+        });
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
             LiteralArgumentBuilder<FabricClientCommandSource> root = ClientCommandManager.literal("dig");
 
@@ -137,9 +145,8 @@ public class AreaDiggerMod implements ClientModInitializer {
     private static int start(CommandContext<FabricClientCommandSource> ctx, int l, int w, int h) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return 0;
-        digger.begin(mc.player, l, w, h);
-        say(ctx, "Start kopania " + l + "x" + w + "x" + h
-            + " (stoisz przed lewym rogiem; wejscie + pasek 1x2, faza 1: 2 dolne warstwy, faza 2: reszta patrzac w gore). Zatrzymanie: /dig stop");
+        // okno otwieramy w nastepnym ticku (czat zamyka sie po wykonaniu komendy i zamknalby okno od razu)
+        pendingOpen = () -> mc.setScreen(new SetupScreen(cfg, digger, l, w, h));
         return 1;
     }
 
